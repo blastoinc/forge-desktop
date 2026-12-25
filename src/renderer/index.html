@@ -132,7 +132,19 @@
       <label><span data-text="core"></span><input id="core" type="url" required></label>
       <label><span data-text="client"></span><input id="client" required maxlength="100"></label>
       <h3>GitHub Actions</h3>
-      <label><span data-text="repo"></span><input id="repo" required maxlength="140"></label>
+      <label class="repoField"><span data-text="repo"></span>
+        <div class="repoPicker">
+          <input id="repo" required maxlength="140" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="repoList" data-placeholder="repoSearch">
+          <ul id="repoList" role="listbox" hidden></ul>
+        </div>
+      </label>
+      <button type="button" id="createRepo" class="link" data-text="createRepo" hidden></button>
+      <div id="createRepoForm" hidden>
+        <label><span data-text="repoName"></span><input id="newRepoName" maxlength="100" autocomplete="off"></label>
+        <label><span data-text="repoOrg"></span><input id="newRepoOrg" maxlength="39" autocomplete="off"></label>
+        <label class="check"><input type="checkbox" id="newRepoPrivate" checked><span data-text="repoPrivate"></span></label>
+        <button type="button" id="confirmCreateRepo" data-text="createRepoConfirm"></button>
+      </div>
       <label><span data-text="token"></span><input id="token" type="password" autocomplete="off" maxlength="512"></label>
       <label id="removeLabel" class="check"><input type="checkbox" id="remove"><span data-text="remove"></span></label>
       <p data-text="permissions"></p>

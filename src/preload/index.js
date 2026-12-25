@@ -1,7 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron')
 
 const bridge = {}
-for (const name of ['state', 'save', 'preferences', 'models', 'signIn', 'cancelSignIn', 'signOut', 'generate', 'refine',
+for (const name of ['state', 'save', 'preferences', 'models', 'listRepos', 'createRepo', 'signIn', 'cancelSignIn', 'signOut', 'generate', 'refine',
   'build', 'download', 'cancel', 'update']) {
   bridge[name] = data => ipcRenderer.invoke('quick:' + name, data)
 }

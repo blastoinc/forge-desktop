@@ -138,6 +138,14 @@ dialog::backdrop { background: var(--blasto-scrim) }
 #config { display: grid; gap: 12px }
 #config h3 { padding-top: 16px; border-top: 1px solid var(--line); color: var(--accent); font-size: 15px }
 #config label:not(.check) span { display: block; margin-bottom: 6px }
+.repoPicker { position: relative }
+#repoList { position: absolute; z-index: 2; left: 0; right: 0; top: calc(100% + 4px); margin: 0; padding: 4px; list-style: none; max-height: 180px; overflow: auto; border: 1px solid var(--line); border-radius: var(--blasto-radius-input); background: var(--surface); box-shadow: var(--blasto-shadow-raised) }
+#repoList li { padding: 8px 10px; border-radius: 8px; cursor: pointer; font-size: 13px }
+#repoList li:hover, #repoList li[aria-selected=true] { background: var(--soft); color: var(--accent) }
+#repoList .empty { color: var(--muted); cursor: default }
+#createRepo { justify-content: flex-start; padding: 0 }
+#createRepoForm { display: grid; gap: 10px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--alt) }
+#confirmCreateRepo { justify-self: start }
 .storage { padding: 10px; background: var(--alt); border-radius: 10px; font-size: 12px }
 #configError { color: var(--blasto-danger-text) }
 #configError:empty { display: none }

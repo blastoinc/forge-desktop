@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "app-quick-desktop",
   "repo": "blastoinc/app-quick-desktop",
-  "revision": 4,
+  "revision": 5,
   "purpose": "Generate, preview and refine small Blasto command-line tools and local desktop apps with Core. Build on GitHub Actions and save a verified executable for each requested platform.",
   "runtime": ["electron", "node", "github-actions"],
   "compatibility": {
@@ -16,7 +16,7 @@
     ]
   },
   "invariants": [
-    { "id": "desktop", "severity": "must", "rule": "src/renderer/index.html provides a composer, project preview, refinement, builds, downloads and settings. Use Blasto UI 2.0.0 system, light and dark tokens. Support English and formal Spanish. Exclude U+2014." },
+    { "id": "desktop", "severity": "must", "rule": "src/renderer/index.html provides a composer, project preview, refinement, builds, downloads and settings. Settings includes a searchable GitHub repository picker with inline create and a manual owner/name fallback. Use Blasto UI 2.0.0 system, light and dark tokens. Support English and formal Spanish. Exclude U+2014." },
     { "id": "isolation", "severity": "must", "rule": "Only the local sandboxed main frame can invoke named actions. Enforce CSP, isolation and web security. Deny navigation, new windows, Node integration and renderer network access." },
     { "id": "routing", "severity": "must", "rule": "Submit kind code with work_type chat for a JSON response without a repository checkout. Read validated worker messages when a terminal result contains only status or metadata. After append, wait for a new answer, a changed project or an intervening active state." },
     { "id": "sources", "severity": "must", "rule": "Require blasto.toml and src/main.blasto. Validate files and parse TOML before dispatch and on the runner. The preview and all implicit or explicit entry points must use src/main.blasto. Only accept additional .blasto modules on safe relative paths, up to 64 files and 45000 bytes of canonical JSON." },
@@ -28,7 +28,8 @@
   "architecture": {
     "boundaries": [
       "Use a local renderer and isolated preload. Keep requests, polling, workflow dispatch and verified downloads in main.",
-      "Dispatch build-generated-app.yml on main via POST /repos/{owner}/{repo}/actions/workflows/build-generated-app.yml/dispatches. Poll workflow runs and jobs, list run artifacts and read artifact ZIPs through the GitHub REST API."
+      "Dispatch build-generated-app.yml on main via POST /repos/{owner}/{repo}/actions/workflows/build-generated-app.yml/dispatches. Poll workflow runs and jobs, list run artifacts and read artifact ZIPs through the GitHub REST API.",
+      "List repositories with GET /user/repos or GET /api/github/repos. Create a repository with POST /user/repos, POST /orgs/{org}/repos or POST /api/github/repos. Keep owner/name typing available when neither a GitHub token nor a Core session is present."
     ],
     "storage": {
       "durable_backends": ["Local settings JSON", "OS-encrypted Core and GitHub vaults"],
@@ -74,6 +75,19 @@
         { "method": "POST", "path": "/api/jobs/{id}/append", "required_request_fields": ["text"] }
       ],
       "fallback_behavior": "Use the default Core model when the catalog is unavailable. Submit the existing project and new instructions in a follow-up task when append is refused. Preserve the last valid preview on failure."
+    },
+    {
+      "service": "core",
+      "interface": "core.github.v1",
+      "api_version": "v1",
+      "required_capabilities": [],
+      "required_endpoints": [
+        { "method": "GET", "path": "/api/github/repos" }
+      ],
+      "optional_endpoints": [
+        { "method": "POST", "path": "/api/github/repos", "required_request_fields": ["name"] }
+      ],
+      "fallback_behavior": "Keep the Settings repository field editable as owner/name when Core is signed out, listing fails, or create is unavailable. Prefer a configured GitHub token over the Core session."
     }
   ]
 }

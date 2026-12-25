@@ -5,6 +5,8 @@ const api = window.quick
 const results = new Map()
 let state, project, activity, toastTimer, loggingIn = false
 let models = [], modelRequest = 0
+let repos = [], repoSource = 'none', repoRequest = 0, repoIndex = -1
+let settingsSession = 0, creatingRepo = false
 const selected = () => [...$('targets').querySelectorAll('input:checked')].map(el => el.value)
 const type = () => $('composer').elements.type.value
 const t = (key, values = {}) => state.messages[key].replace(/{{(\w+)}}/g, (_, name) => values[name])
@@ -111,7 +113,77 @@ async function refresh() {
   }
 }
 
+function filterRepos(list, query) {
+  const needle = query.trim().toLowerCase()
+  return needle ? list.filter(repo => repo.full_name.toLowerCase().includes(needle)) : list.slice()
+}
+
+function hideRepoList() {
+  $('repoList').hidden = true
+  $('repo').setAttribute('aria-expanded', 'false')
+  repoIndex = -1
+}
+
+function renderRepoList() {
+  const list = $('repoList')
+  list.replaceChildren()
+  if (repoSource === 'none') {
+    hideRepoList()
+    return
+  }
+  const matches = filterRepos(repos, $('repo').value)
+  if (!matches.length) {
+    const empty = node('li', t('repoEmpty'))
+    empty.className = 'empty'
+    list.append(empty)
+  } else {
+    matches.forEach((repo, index) => {
+      const item = node('li', repo.full_name)
+      item.setAttribute('role', 'option')
+      item.setAttribute('aria-selected', String(index === repoIndex))
+      item.onmousedown = event => {
+        event.preventDefault()
+        $('repo').value = repo.full_name
+        hideRepoList()
+      }
+      list.append(item)
+    })
+  }
+  list.hidden = false
+  $('repo').setAttribute('aria-expanded', 'true')
+}
+
+function setRepoPicker(enabled) {
+  $('createRepo').hidden = !enabled
+  if (!enabled) {
+    $('createRepoForm').hidden = true
+    hideRepoList()
+  }
+}
+
+async function loadRepos() {
+  const sequence = ++repoRequest
+  const token = $('token').value.trim()
+  try {
+    const result = await call('listRepos', token ? { token } : {})
+    if (sequence !== repoRequest) return
+    repoSource = result.source
+    repos = Array.isArray(result.repos) ? result.repos : []
+    setRepoPicker(repoSource !== 'none')
+    if (repoSource !== 'none' && document.activeElement === $('repo')) renderRepoList()
+  } catch (error) {
+    if (sequence !== repoRequest) return
+    repoSource = 'none'
+    repos = []
+    setRepoPicker(false)
+    if ($('drawer').open) $('configError').textContent = t(errorKey(error) === 'invalidInput' ? 'reposFailed' : errorKey(error))
+  }
+}
+
 function showSettings() {
+  settingsSession++
+  creatingRepo = false
+  $('confirmCreateRepo').disabled = false
   $('core').value = state.core
   $('client').value = state.clientId
   $('repo').value = state.repo
@@ -119,13 +191,95 @@ function showSettings() {
   $('remove').checked = false
   $('removeLabel').hidden = !state.hasToken
   $('configError').textContent = ''
+  $('newRepoName').value = $('newRepoOrg').value = ''
+  $('newRepoPrivate').checked = true
+  $('createRepoForm').hidden = true
   document.querySelector('.storage span').textContent = t(state.persistent ? 'encrypted' : 'memoryOnly')
+  setRepoPicker(false)
   $('drawer').showModal()
+  loadRepos()
 }
 
 $('settings').onclick = showSettings
 $('close').onclick = () => $('drawer').close()
-$('drawer').onclose = () => { $('token').value = '' }
+$('drawer').onclose = () => {
+  settingsSession++
+  creatingRepo = false
+  $('confirmCreateRepo').disabled = false
+  $('token').value = ''
+  hideRepoList()
+  $('createRepoForm').hidden = true
+}
+$('drawer').oncancel = event => {
+  if ($('repoList').hidden) return
+  event.preventDefault()
+  hideRepoList()
+}
+$('repo').onfocus = () => { if (repoSource !== 'none') renderRepoList() }
+$('repo').oninput = () => { if (repoSource !== 'none') { repoIndex = -1; renderRepoList() } }
+$('repo').onblur = () => { setTimeout(hideRepoList, 120) }
+$('repo').onkeydown = event => {
+  if (repoSource === 'none' || $('repoList').hidden) return
+  const matches = filterRepos(repos, $('repo').value)
+  if (event.key === 'ArrowDown') {
+    event.preventDefault()
+    repoIndex = Math.min(matches.length - 1, repoIndex + 1)
+    renderRepoList()
+  } else if (event.key === 'ArrowUp') {
+    event.preventDefault()
+    repoIndex = Math.max(0, repoIndex - 1)
+    renderRepoList()
+  } else if (event.key === 'Enter' && repoIndex >= 0 && matches[repoIndex]) {
+    event.preventDefault()
+    $('repo').value = matches[repoIndex].full_name
+    hideRepoList()
+  } else if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    hideRepoList()
+  }
+}
+$('token').onchange = () => loadRepos()
+$('createRepo').onclick = () => {
+  hideRepoList()
+  $('createRepoForm').hidden = false
+  $('newRepoName').focus()
+}
+$('confirmCreateRepo').onclick = async () => {
+  if (creatingRepo) return
+  $('configError').textContent = ''
+  const token = $('token').value.trim()
+  const session = settingsSession
+  const selectedRepo = $('repo').value
+  creatingRepo = true
+  $('confirmCreateRepo').disabled = true
+  try {
+    const created = await call('createRepo', {
+      name: $('newRepoName').value.trim(),
+      org: $('newRepoOrg').value.trim(),
+      private: $('newRepoPrivate').checked,
+      ...(token ? { token } : {})
+    })
+    if (session !== settingsSession || !$('drawer').open) return
+    if (!repos.some(repo => repo.full_name === created.full_name)) repos.push(created)
+    repos.sort((a, b) => a.full_name.localeCompare(b.full_name, 'en', { sensitivity: 'base' }))
+    if ($('repo').value !== selectedRepo) return
+    $('repo').value = created.full_name
+    $('createRepoForm').hidden = true
+    notify('repoCreated')
+  } catch (error) {
+    if (session !== settingsSession || !$('drawer').open) return
+    $('configError').textContent = t(errorKey(error) === 'invalidInput' ? 'createRepoFailed' : errorKey(error))
+  } finally {
+    if (session === settingsSession) {
+      creatingRepo = false
+      $('confirmCreateRepo').disabled = false
+    }
+  }
+}
+for (const id of ['newRepoName', 'newRepoOrg']) {
+  $(id).onkeydown = event => { if (event.key === 'Enter') event.preventDefault() }
+}
 $('config').onsubmit = async event => {
   event.preventDefault()
   const token = $('token').value.trim()
