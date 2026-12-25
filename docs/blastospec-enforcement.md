@@ -1,6 +1,6 @@
 # BlastoSpec enforcement
 
-`spec/service.blastospec` is the version 5 service contract for `blastoinc/app-quick-desktop`. It consumes `core.jobs.v1` and `core.sso.v1`. Update it with changes to the product and keep the pull request checklist current.
+`spec/service.blastospec` is the version 5 service contract for `blastoinc/app-quick-desktop`. It consumes `core.jobs.v1`, `core.sso.v1` and `core.github.v1`. Update it with changes to the product and keep the pull request checklist current.
 
 Run `python3 scripts/blastospec_coverage.py` from the repository root. Both local checks and the GitHub coverage workflow read `blastospec.enforcement.json`. Each check accepts `off`, `warn` or `required`. Required findings fail the check. Set the corresponding GitHub Actions variable to override the file.
 

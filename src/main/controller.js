@@ -2,12 +2,15 @@ const { generator } = require('./generator')
 const { builder } = require('./builder')
 const { download } = require('./downloads')
 const { settings } = require('./store')
+const { listGitHubRepos, createGitHubRepo, listCoreRepos, createCoreRepo } = require('./repos')
 const { catalogs, negotiate } = require('../shared/i18n')
 const { TARGETS } = require('../shared/project')
+const { listInput, createInput } = require('../shared/repos')
 
 const labels = Object.fromEntries(Object.entries(TARGETS).map(([id, value]) => [id, value.label]))
 const safeErrors = new Set(['invalidProject', 'invalidInput', 'needAuth', 'needGitHub', 'timedOut',
-  'checksumFailed', 'invalidArchive', 'generationFailed', 'busy', 'cancelled', 'logoutStorageFailed'])
+  'checksumFailed', 'invalidArchive', 'generationFailed', 'busy', 'cancelled', 'logoutStorageFailed',
+  'reposFailed', 'createRepoFailed'])
 
 function controller({ store, github, sso, languages, appearance, downloads, show, emit, update, request = fetch }) {
   let project, builds, active
@@ -16,6 +19,16 @@ function controller({ store, github, sso, languages, appearance, downloads, show
   const credentials = () => {
     const secret = github.read()
     return secret?.repo === store.get().repo ? secret.token : null
+  }
+  const savedToken = () => github.read()?.token || null
+  function draftToken(value) {
+    return value || savedToken()
+  }
+  async function coreAccess() {
+    if (!sso.signedIn()) return null
+    const origin = store.get().core
+    const access = await sso.token()
+    return access && store.get().core === origin ? { origin, access } : null
   }
   function snapshot() {
     return {
@@ -62,6 +75,22 @@ function controller({ store, github, sso, languages, appearance, downloads, show
     if (!sso.signedIn() || data?.capabilities?.ai_model_catalog === false) return []
     return api.models()
   }
+  async function listRepos(input) {
+    const { token } = listInput(input)
+    const githubToken = draftToken(token)
+    if (githubToken) return { source: 'github', repos: await listGitHubRepos(githubToken, request) }
+    const session = await coreAccess()
+    if (session) return { source: 'core', repos: await listCoreRepos(session.origin, session.access, request) }
+    return { source: 'none', repos: [] }
+  }
+  async function createRepo(input) {
+    const options = createInput(input)
+    const githubToken = draftToken(options.token)
+    if (githubToken) return createGitHubRepo(options, githubToken, request)
+    const session = await coreAccess()
+    if (session) return createCoreRepo(options, session.origin, session.access, request)
+    throw new Error('needGitHub')
+  }
   async function exclusive(action) {
     if (active || fetching.size) throw new Error('busy')
     const task = active = new AbortController()
@@ -103,7 +132,7 @@ function controller({ store, github, sso, languages, appearance, downloads, show
     } finally { fetching.delete(target) }
   }
   const actions = {
-    state: snapshot, save, preferences, models,
+    state: snapshot, save, preferences, models, listRepos, createRepo,
     signIn: () => sso.signIn(), cancelSignIn: () => sso.cancel(), signOut: () => sso.signOut(),
     generate: input => generate(input, false), refine: input => generate(input, true),
     build, download: saveBinary, cancel: () => active?.abort(), update: () => update(true)
@@ -115,7 +144,8 @@ function controller({ store, github, sso, languages, appearance, downloads, show
     } catch (error) {
       const fallback = {
         signIn: 'authFailed', signOut: 'logoutFailed', generate: 'generationFailed', refine: 'generationFailed',
-        build: 'buildFailed', download: 'downloadFailed', models: 'modelsFailed', save: 'settingsFailed'
+        build: 'buildFailed', download: 'downloadFailed', models: 'modelsFailed', save: 'settingsFailed',
+        listRepos: 'reposFailed', createRepo: 'createRepoFailed'
       }[name] || 'invalidInput'
       const code = error.name === 'AbortError' ? 'cancelled' :
         safeErrors.has(error.message) ? error.message : fallback
