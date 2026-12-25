@@ -12,6 +12,8 @@ Run `python3 scripts/blastospec_coverage.py` from the repository root. Both loca
 | `scheduled_review` | warn | `BLASTOSPEC_SCHEDULED_REVIEW` | Report drift for the Core review task |
 | `pr_reminder` | required | `BLASTOSPEC_PR_REMINDER` | Require the BlastoSpec checklist in the pull request template |
 
+The coverage scan also reads `.blasto` source. It finds routes in `@GET("/...")` style decorators, `match` arms, `==` and `===` comparisons, `startsWith` prefixes, `"METHOD /path"` strings and client calls, plus CLI help lines and files named as screens, pages or views. A prefix is covered when the BlastoSpec lists a path below it. Plain path strings count only under `/api/` and `/v1/` or when they are Core SSO paths. Comments and inline `test(...)` lines are ignored.
+
 Pass `--repos DIR` or set `BLASTOSPEC_REPOS_DIR` to the parent of a sibling `core` checkout. Without it, the local scan reports a skipped cross-repo comparison. Use `--json` for structured results or `--report FILE` to save Markdown.
 
 The Blasto compiler repository provides a separate v5 contract checker. With sibling checkouts of blasto and core, run the following check.
