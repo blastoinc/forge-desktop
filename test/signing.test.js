@@ -6,7 +6,7 @@ const path = require('node:path')
 const { execFileSync } = require('node:child_process')
 const { parse } = require('yaml')
 const { CREDENTIALS, requireCredentials, signedConfig } = require('../scripts/signing')
-const { PUBLIC_KEY, afterAllArtifactBuild, signPackages } = require('../scripts/sign-linux')
+const { PUBLIC_KEY, afterAllArtifactBuild, signChecksums, signFiles, signPackages } = require('../scripts/sign-linux')
 const { scripts } = require('../package.json')
 const read = file => fs.readFileSync(file, 'utf8')
 const complete = platform => Object.fromEntries(Object.keys(CREDENTIALS[platform]).map(name => [name, 'set']))
@@ -26,6 +26,8 @@ test('signing fails when any credential is missing or blank', () => {
 
 test('signed builds require a signature on every platform', () => {
   assert.equal(signedConfig('darwin', complete('darwin')).mac.forceCodeSigning, true)
+  assert.equal(signedConfig('darwin', complete('darwin')).mac.notarize, true)
+  assert.equal(signedConfig('darwin', complete('darwin')).mac.hardenedRuntime, true)
   assert.equal(signedConfig('linux', complete('linux')).afterAllArtifactBuild, './scripts/sign-linux.js')
   const env = { ...complete('win32'), AZURE_SIGNER_NAME: 'Example Publisher' }
   const { win } = signedConfig('win32', env)
@@ -50,23 +52,43 @@ test('packages are unsigned by default and no build script publishes', () => {
   assert.equal(workflow.on.workflow_dispatch.inputs.sign.type, 'boolean')
   assert.equal(workflow.on.workflow_dispatch.inputs.sign.default, false)
   const { steps } = workflow.jobs.package
-  assert.equal(steps.find(step => step.run === 'npm run build').if, "steps.config.outputs.enabled != 'true'")
-  assert.equal(steps.find(step => step.id === 'config').if, 'inputs.sign')
+  assert.equal(steps.find(step => step.run === 'npm run build').if, '${{ !inputs.sign }}')
+  assert.equal(steps.find(step => step.name === 'Require signing credentials').if, 'inputs.sign')
   assert.equal(workflow.jobs.draft, undefined)
-  assert.doesNotMatch(source, /WIN_CERTIFICATE|WIN_PASSWORD/)
+  assert.doesNotMatch(source, /WIN_CERTIFICATE|WIN_PASSWORD|MAC_CERTIFICATE|APPLE_ID|--optional|enabled=/)
+  assert.match(source, /Authority=Developer ID Application: Blasto Inc/)
+  assert.match(source, /notarytool submit "\$image"/)
+  assert.match(read('scripts/sign-mac.sh'), /Authority=Developer ID Application: Blasto Inc/)
 })
 
 test('the workflow and setup guide cover every signing setting', () => {
-  const workflow = read('.github/workflows/release.yml')
+  const workflows = [read('.github/workflows/release.yml'), read('.github/workflows/build-generated-app.yml')]
   const guide = read('docs/SIGNING.md')
   for (const settings of Object.values(CREDENTIALS)) {
     for (const [name, setting] of Object.entries(settings)) {
       const [kind, key] = setting.split(' ')
       const source = kind === 'secret' ? 'secrets.' : 'vars.'
-      assert.match(workflow, new RegExp(`^ +${name}: .*${source}${key}\\b`, 'm'))
+      for (const workflow of workflows) {
+        assert.match(workflow, new RegExp(`${name}: .*${source}${key}\\b`))
+      }
       assert.ok(guide.includes('`' + key + '`'), key)
     }
   }
+  for (const name of ['MAC_CERTIFICATE', 'MAC_PASSWORD', 'APPLE_APP_SPECIFIC_PASSWORD', 'Blasto-Quick-Desktop-signing-key.asc']) {
+    assert.doesNotMatch(guide, new RegExp(name))
+    for (const workflow of workflows) assert.doesNotMatch(workflow, new RegExp(name))
+  }
+})
+
+test('requested signing fails closed when credentials are missing', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sign-cli-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const result = require('node:child_process').spawnSync(process.execPath, ['scripts/signing.js'], {
+    encoding: 'utf8', env: { ...process.env, ...Object.fromEntries(Object.keys(CREDENTIALS[process.platform]).map(name => [name, ''])) }
+  })
+  assert.equal(result.status, 1)
+  assert.match(result.stderr, /Signing is on, but these are missing:/)
+  assert.doesNotMatch(result.stderr, /enabled=false/)
 })
 
 test('Linux packages get detached signatures from the expected key', { skip: process.platform !== 'linux' }, t => {
@@ -89,13 +111,26 @@ test('Linux packages get detached signatures from the expected key', { skip: pro
   const files = ['app.AppImage', 'app.deb'].map(name => path.join(dir, name))
   for (const file of files) fs.writeFileSync(file, file)
 
-  assert.deepEqual(signPackages(files, dir, env), [...files.map(file => file + '.asc'), path.join(dir, PUBLIC_KEY)])
+  assert.deepEqual(signPackages(files, dir, env), [
+    ...files.map(file => file + '.asc'), path.join(dir, 'SHA256SUMS'), path.join(dir, 'SHA256SUMS.asc'), path.join(dir, PUBLIC_KEY)
+  ])
+  assert.equal(PUBLIC_KEY, 'blasto-release-key.asc')
   assert.match(read(path.join(dir, PUBLIC_KEY)), /BEGIN PGP PUBLIC KEY BLOCK/)
-  for (const file of files) gpg('--verify', file + '.asc', file)
+  assert.match(read(path.join(dir, 'SHA256SUMS')), /app\.AppImage/)
+  for (const file of [...files, path.join(dir, 'SHA256SUMS')]) gpg('--verify', file + '.asc', file)
   fs.appendFileSync(files[0], 'changed')
   assert.throws(() => gpg('--verify', files[0] + '.asc', files[0]))
 
+  const cli = path.join(dir, 'hello')
+  fs.writeFileSync(cli, 'cli-binary')
+  assert.deepEqual(signFiles([cli], dir, env).slice(0, 1), [cli + '.asc'])
+  gpg('--verify', cli + '.asc', cli)
+  fs.writeFileSync(path.join(dir, 'SHA256SUMS'), 'abc  hello\n')
+  signChecksums(dir, env)
+  gpg('--verify', path.join(dir, 'SHA256SUMS.asc'), path.join(dir, 'SHA256SUMS'))
+
   assert.throws(() => signPackages(files, dir, { ...env, LINUX_GPG_FINGERPRINT: 'A'.repeat(40) }))
   assert.throws(() => signPackages(files, dir, { ...env, LINUX_GPG_PASSPHRASE: 'wrong' }))
+  assert.throws(() => signPackages(files, dir, { ...env, LINUX_GPG_FINGERPRINT: fingerprint.slice(0, 16) }), /40-character/)
   assert.throws(() => afterAllArtifactBuild({ outDir: dir, artifactPaths: [path.join(dir, 'latest-linux.yml')] }), /No Linux packages/)
 })

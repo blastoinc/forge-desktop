@@ -152,7 +152,12 @@ async function main(command, env) {
     fs.renameSync(path.join('incoming', name), path.join('output', name))
     return fs.appendFileSync(env.GITHUB_OUTPUT, 'file=output/' + name + '\n')
   }
-  if (command === 'manifest') return manifest('output', options, target, options.sign && env.VERIFIED === 'success')
+  if (command === 'manifest') {
+    if (options.sign && env.VERIFIED !== 'success') {
+      throw new Error('Signing was requested, but platform verification did not succeed.')
+    }
+    return manifest('output', options, target, options.sign && env.VERIFIED === 'success')
+  }
   throw new Error('Unknown command')
 }
 

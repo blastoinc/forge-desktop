@@ -1,11 +1,11 @@
 // Environment variable → the GitHub Actions setting that supplies it.
 const CREDENTIALS = {
   darwin: {
-    CSC_LINK: 'secret MAC_CERTIFICATE',
-    CSC_KEY_PASSWORD: 'secret MAC_PASSWORD',
-    APPLE_ID: 'secret APPLE_ID',
-    APPLE_APP_SPECIFIC_PASSWORD: 'secret APPLE_APP_SPECIFIC_PASSWORD',
-    APPLE_TEAM_ID: 'secret APPLE_TEAM_ID'
+    MACOS_CERTIFICATE_P12: 'secret MACOS_CERTIFICATE_P12',
+    MACOS_CERTIFICATE_PASSWORD: 'secret MACOS_CERTIFICATE_PASSWORD',
+    APPLE_API_KEY_P8: 'secret APPLE_API_KEY_P8',
+    APPLE_API_KEY_ID: 'variable APPLE_API_KEY_ID',
+    APPLE_API_ISSUER_ID: 'variable APPLE_API_ISSUER_ID'
   },
   linux: {
     LINUX_GPG_PRIVATE_KEY: 'secret LINUX_GPG_PRIVATE_KEY',
@@ -35,7 +35,9 @@ function requireCredentials(platform = process.platform, env = process.env) {
 function signedConfig(platform = process.platform, env = process.env) {
   requireCredentials(platform, env)
   const config = { extends: './electron-builder.yml' }
-  if (platform === 'darwin') config.mac = { forceCodeSigning: true }
+  if (platform === 'darwin') {
+    config.mac = { forceCodeSigning: true, notarize: true, hardenedRuntime: true }
+  }
   if (platform === 'linux') config.afterAllArtifactBuild = './scripts/sign-linux.js'
   if (platform === 'win32') {
     // The workflow builds the app first, signs it with the Azure action, then builds the installer around it.
@@ -57,10 +59,7 @@ module.exports = { CREDENTIALS, requireCredentials, signedConfig }
 
 if (require.main === module) {
   try {
-    if (process.argv.includes('--optional')) {
-      const enabled = Object.keys(CREDENTIALS[process.platform]).every(key => process.env[key]?.trim())
-      require('node:fs').appendFileSync(process.env.GITHUB_OUTPUT, 'enabled=' + enabled + '\n')
-    } else requireCredentials()
+    requireCredentials()
   } catch (error) {
     console.error(process.env.GITHUB_ACTIONS ? `::error::${error.message}` : error.message)
     process.exitCode = 1

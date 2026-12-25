@@ -51,7 +51,7 @@ async function withEntry(source, directory, name, limit, consume, progress = () 
   const zip = await openPromise(archive, { strictFileNames: true, autoClose: false })
   try {
     let result, found = false
-    if (zip.entryCount > 8) throw new Error('invalidArchive')
+    if (zip.entryCount > 16) throw new Error('invalidArchive')
     for await (const entry of zip.eachEntry()) {
       if (entry.fileName !== name) continue
       if (found || entry.isEncrypted() || entry.uncompressedSize > limit ||
