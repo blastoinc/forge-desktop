@@ -63,6 +63,7 @@
   "authInvalid": "Inicio de sesión no válido. Inténtelo de nuevo desde Blasto Quick Desktop.",
   "authFailed": "No se pudo iniciar sesión. Revise la URL de Core y el ID de cliente registrado.",
   "logoutFailed": "Se cerró la sesión local. Core no confirmó el cierre de sesión.",
+  "logoutStorageFailed": "Se borró la sesión de la memoria, pero no se pudieron eliminar las credenciales de Core guardadas.",
   "needAuth": "Inicie sesión en Blasto Core para generar un proyecto.",
   "needGitHub": "Añada un token de GitHub en Configuración para iniciar una compilación.",
   "settingsFailed": "Revise el origen HTTPS, el ID de cliente, el repositorio y el token.",

@@ -41,13 +41,16 @@ function createStore(file) {
 function createVault(file, safeStorage, platform = process.platform) {
   const secure = () => safeStorage.isEncryptionAvailable() &&
     (platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text')
-  let memory = null
+  let memory
   function read() {
-    if (memory || !secure()) return memory
+    if (memory !== undefined) return memory
+    if (!secure()) return null
     try { return JSON.parse(safeStorage.decryptString(fs.readFileSync(file))) }
     catch { return null }
   }
   function save(value) {
+    // Never restore a forgotten credential in this process if deleting the file fails.
+    if (value === null) memory = null
     if (value && secure()) atomic(file, safeStorage.encryptString(JSON.stringify(value)))
     else fs.rmSync(file, { force: true })
     memory = value

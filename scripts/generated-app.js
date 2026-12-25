@@ -10,16 +10,24 @@ const {
 const environments = { win32: 'blasto-windows-signing', darwin: 'blasto-mac-signing', linux: 'blasto-linux-signing' }
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 
-function plan(inputs) {
+function payloadFiles(inputs) {
   const { project_payload: payload, project_ref: ref } = inputs
   if (!!payload === !!ref) throw new Error('Specify exactly one project source')
   if (ref && (!/^[a-zA-Z0-9][\w./-]{0,159}$/.test(ref) || ref.includes('..'))) throw new Error('Invalid project ref')
-  if (payload) decodePayload(payload)
+  return payload ? decodePayload(payload) : null
+}
+
+function buildOptions(inputs) {
   if (!['true', 'false'].includes(String(inputs.sign ?? false))) throw new Error('Invalid signing preference')
-  const options = validateOptions({
+  return validateOptions({
     name: inputs.project_name, type: inputs.app_type, version: inputs.blasto_version || VERSION,
     targets: inputs.targets.split(',').map(t => t.trim()), sign: String(inputs.sign) === 'true'
   })
+}
+
+function plan(inputs) {
+  payloadFiles(inputs)
+  const options = buildOptions(inputs)
   const include = options.targets.map(target => {
     const { runner, platform } = TARGETS[target]
     return { target, runner, platform, environment: options.sign ? environments[platform] : 'unsigned' }
@@ -120,17 +128,19 @@ function manifest(dir, options, target, signed) {
 async function main(command, env) {
   // Read the event directly. Never pass source text through shell interpolation or command logs.
   const inputs = JSON.parse(fs.readFileSync(env.GITHUB_EVENT_PATH, 'utf8')).inputs
-  const { options, include } = plan(inputs)
   if (command === 'plan') {
+    const { options, include } = plan(inputs)
     if (options.sign && env.GITHUB_REF !== 'refs/heads/main') throw new Error('Signing requires main')
     return fs.appendFileSync(env.GITHUB_OUTPUT, 'matrix=' + JSON.stringify({ include }) + '\n')
   }
+  // Packaging only needs validated build options. Keep source parsing out of the signing job.
+  const options = buildOptions(inputs)
   const target = env.TARGET
   if (!options.targets.includes(target) || TARGETS[target].platform !== process.platform) throw new Error('Invalid target')
   const name = filename(options.name, target)
   if (command === 'compile') {
     const root = path.join(env.RUNNER_TEMP, 'project')
-    materialize(inputs.project_payload ? decodePayload(inputs.project_payload) : refFiles('source'), root)
+    materialize(payloadFiles(inputs) ?? refFiles('source'), root)
     const compiler = await installCompiler(path.join(env.RUNNER_TEMP, 'compiler'), options.version, target)
     return compile(compiler, root, path.resolve('unsigned', name), target)
   }

@@ -3,6 +3,7 @@ const assert = require('node:assert/strict')
 const { createHash, randomUUID } = require('node:crypto')
 const { callback, parseAuthCallback } = require('../src/main/auth')
 const { pkce, discoverCore, idClaims, ssoManager } = require('../src/main/sso')
+const { controller } = require('../src/main/controller')
 
 const issuer = 'https://core.example'
 const clientId = 'quick-desktop'
@@ -89,6 +90,40 @@ test('real loopback SSO validates state, redeems a code once, shares refresh, an
   assert.ok(loggedOut)
   assert.equal(stored, null)
   assert.equal(await sso.token(), null)
+})
+
+test('vault deletion failure still resets the controller and attempts Core logout before reporting the error', async () => {
+  const saved = {
+    issuer, clientId, sub: 'person', tokenUrl: issuer + '/token', logoutUrl: issuer + '/logout',
+    expires: Date.now() + 60000, access: randomUUID(), idToken: idToken({})
+  }
+  for (const offline of [false, true]) {
+    const steps = []
+    const sso = ssoManager({
+      settings: () => ({ core: issuer, clientId }),
+      vault: {
+        read: () => saved,
+        save(value) {
+          if (value === null) steps.push('delete')
+          throw new Error('vault file unavailable')
+        }
+      },
+      ended: () => client.reset(),
+      request: async (url, fields) => {
+        if (url === saved.logoutUrl && fields.client_id === clientId && fields.id_token_hint === saved.idToken) {
+          steps.push('logout')
+        }
+        if (offline) throw new Error('offline')
+        return { status: 200 }
+      }
+    })
+    const client = controller({ sso, emit: event => steps.push(event.kind) })
+    assert.equal(sso.signedIn(), true)
+    assert.deepEqual(await client.invoke('signOut'), { error: 'logoutStorageFailed' })
+    assert.deepEqual(steps, ['delete', 'reset', 'logout'])
+    assert.equal(sso.signedIn(), false)
+    assert.equal(await sso.token(), null)
+  }
 })
 
 test('a restored session never renews at a different origin or after grant revocation', async () => {

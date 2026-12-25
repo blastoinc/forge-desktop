@@ -34,6 +34,9 @@ test('workflow validates exactly one project source and selects only requested n
 test('workflow isolates compilation and verifies signing before checksums', () => {
   assert.equal(workflow.on.workflow_dispatch.inputs.blasto_version.default, '0.7.0')
   const { compile, package: signing } = workflow.jobs
+  const installsParser = job => job.steps.some(step => step.run?.startsWith('npm ci --omit=dev --ignore-scripts'))
+  assert.ok(installsParser(workflow.jobs.plan) && installsParser(compile))
+  assert.ok(!installsParser(signing))
   assert.doesNotMatch(JSON.stringify(compile), /secrets\.|id-token|AZURE_/)
   assert.equal(signing.permissions['id-token'], 'write')
   assert.ok(signing.needs.includes('compile'))
@@ -52,6 +55,41 @@ test('workflow isolates compilation and verifies signing before checksums', () =
     assert.ok(signing.steps.indexOf(check) < signing.steps.findIndex(s => s.run === 'node scripts/generated-app.js manifest'))
   }
   assert.match(fs.readFileSync('scripts/verify-windows.ps1', 'utf8'), /TimeStamperCertificate[\s\S]*-cne \$env:AZURE_SIGNER_NAME/)
+})
+
+test('desktop and runner accept only the preview entry point, including nested TOML declarations', t => {
+  const withManifest = content => [
+    { path: 'blasto.toml', content }, files[1], { path: 'src/other.blasto', content: 'function other(): void {}' }
+  ]
+  for (const content of [
+    files[0].content, '[package]\nentry = "src/main.blasto" # main = "ignored"',
+    "package.main = 'src/main.blasto'", 'bin = "src/main.blasto"',
+    '[[bin]]\nname = "hello"\npath = "src/main.blasto"', 'bin = { path = "src/main.blasto" }'
+  ]) {
+    const project_payload = encodePayload(withManifest(content))
+    assert.doesNotThrow(() => plan({ ...inputs, project_payload }))
+  }
+  const dir = temp(t)
+  const destination = path.join(dir, 'project')
+  for (const content of [
+    '[package]\nentry = "src/other.blasto"', '"package"."main" = "../outside.blasto"',
+    'package = { "entr\\u0079" = "src/other.blasto" }', 'bin = "/tmp/other.blasto"',
+    '[bin]\npath = "src/missing.blasto"', 'bin = [{ path = "src/other.blasto" }]',
+    '[[bin]]\npath = "src/main.blasto"\n[[bin]]\npath = "src/other.blasto"',
+    '[[bin]]\nname = "other"', 'entry = false', 'entry = "src/main.blasto"\nentry = "src/other.blasto"',
+    'entry = "unterminated'
+  ]) {
+    const sources = withManifest(content)
+    assert.throws(() => encodePayload(sources), /invalidProject/)
+    // Simulate a dispatch that bypassed the desktop checks.
+    const project_payload = Buffer.from(JSON.stringify({ files: sources })).toString('base64')
+    assert.throws(() => plan({ ...inputs, project_payload }), /invalidProject/)
+    assert.throws(() => materialize(sources, destination), /invalidProject/)
+    assert.ok(!fs.existsSync(destination))
+  }
+  materialize(files, destination)
+  fs.writeFileSync(path.join(destination, 'blasto.toml'), '[package]\nentry = "../outside.blasto"')
+  assert.throws(() => refFiles(destination), /invalidProject/)
 })
 
 test('runner writes only validated files in a new directory and rejects links from a ref', t => {

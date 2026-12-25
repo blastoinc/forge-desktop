@@ -69,7 +69,7 @@ function builder({ repo, token, request = fetch, pause = wait, signal }) {
   function source(items, name) {
     const matches = items.filter(i => i.name === name && !i.expired)
     if (matches.length !== 1 || !validId(matches[0].id)) throw new Error('invalidArchive')
-    return { url: `${base}/artifacts/${matches[0].id}/zip`, request, token, signal }
+    return { url: `${base}/artifacts/${matches[0].id}/zip`, request, token }
   }
 
   async function build(project, selection, progress = () => {}) {
@@ -87,7 +87,7 @@ function builder({ repo, token, request = fetch, pause = wait, signal }) {
         const phase = jobPhase(jobs, target)
         if (items.some(i => i.name === 'manifest-' + target) && items.some(i => i.name === 'binary-' + target)) {
           try {
-            const data = await readManifest(source(items, 'manifest-' + target))
+            const data = await readManifest({ ...source(items, 'manifest-' + target), signal })
             const manifest = parseManifest(data, target, options)
             artifacts.set(target, { ...source(items, 'binary-' + target), manifest })
             progress({ target, phase: 'ready', manifest })

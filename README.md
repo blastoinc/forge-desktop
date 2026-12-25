@@ -15,7 +15,7 @@ npm start
 2. Sign in through your browser. Core must grant access to task submission and job status. The model list uses `GET /api/ai/models` when available. Auto leaves model selection to Core. Quick Desktop submits a code task with chat routing to keep the answer out of the default repository.
 3. Choose the app type and platforms, then generate. For desktop apps, the prompt requests a local Blasto executable that opens an embedded offline interface in the default browser. Review the code and request changes before building. Files stay in memory in Quick Desktop. Core receives your prompt and any refinement context.
 4. In Settings, choose a trusted GitHub repository containing `.github/workflows/build-generated-app.yml` on `main`. The default is `blastoinc/app-quick-desktop`. Supply a fine-grained GitHub token scoped to that repository with Actions read and write access. OS encryption protects saved credentials. If secure storage is unavailable, credentials remain in memory only.
-5. Build sends the displayed project to GitHub Actions. Base64 does not protect the contents. Keep secrets out of prompts, source files and workflow inputs. The signing badge reports the configured workflow's verification result. Select Download to verify size and SHA-256 and reveal the saved program. Stopping local polling leaves remote jobs running.
+5. Build sends the displayed project to GitHub Actions. Base64 does not protect the contents. Keep secrets out of prompts, source files and workflow inputs. The signing badge reports the configured workflow's verification result. Select Download to verify size and SHA-256 and reveal the saved program. Stopping local polling leaves remote jobs running and completed platforms available for download.
 
 ## Build runner
 
@@ -30,7 +30,9 @@ The workflow accepts `project_payload` or `project_ref`, exactly one. A ref is a
 }
 ```
 
-Include `project_name` (lowercase slug), `app_type` (`cli` or `desktop`), comma-separated `targets`, `blasto_version` (default `0.7.0`) and `sign` (boolean). The optional `request_id` distinguishes concurrent desktop runs. Canonical project JSON is limited to 45,000 UTF-8 bytes and 64 files. Paths are relative and unique across case-insensitive filesystems. `src/main.blasto` is the entry point.
+Include `project_name` (lowercase slug), `app_type` (`cli` or `desktop`), comma-separated `targets`, `blasto_version` (default `0.7.0`) and `sign` (boolean). The optional `request_id` distinguishes concurrent desktop runs. Canonical project JSON is limited to 45,000 UTF-8 bytes and 64 files. Paths are relative and unique across case-insensitive filesystems.
+
+The desktop and runner parse `blasto.toml`. Omit the entry point to use the default, or set every `entry`, `main`, `bin` or `[[bin]]` path to exactly `src/main.blasto`. The preview opens this file first.
 
 | Target | Runner | Compiler archive suffix |
 | --- | --- | --- |

@@ -63,6 +63,7 @@
   "authInvalid": "Invalid sign-in. Please try again from Blasto Quick Desktop.",
   "authFailed": "Sign-in failed. Check your Core URL and registered client ID.",
   "logoutFailed": "Signed out locally. Core did not confirm sign-out.",
+  "logoutStorageFailed": "The session was cleared from memory, but the saved Core credentials could not be deleted.",
   "needAuth": "Sign in to Blasto Core to generate a project.",
   "needGitHub": "Add a GitHub token in Settings to start a build.",
   "settingsFailed": "Check the HTTPS origin, client ID, repository and token.",

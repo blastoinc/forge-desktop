@@ -1,4 +1,6 @@
 const { setTimeout: wait } = require('node:timers/promises')
+const { createHash } = require('node:crypto')
+const { isDeepStrictEqual } = require('node:util')
 const { coreOrigin } = require('./security')
 const { json } = require('./http')
 const { slug, validateFiles, validateOptions, VERSION } = require('../shared/project')
@@ -54,14 +56,16 @@ function promptFor({ description, type, targets }, current) {
   ].filter(Boolean).join('\n')
 }
 
+function projectData(value) {
+  if (typeof value !== 'string') return value
+  const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(value.trim())
+  try { return JSON.parse(fenced ? fenced[1] : value) }
+  catch { throw new Error('invalidProject') }
+}
+
 function parseProject(output, fallback = 'quick-app') {
-  try {
-    if (typeof output === 'string') {
-      const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(output.trim())
-      output = JSON.parse(fenced ? fenced[1] : output)
-    }
-    return { name: slug(output?.name || output?.project_name || fallback), files: validateFiles(output?.files ?? output) }
-  } catch { throw new Error('invalidProject') }
+  const data = projectData(output)
+  return { name: slug(data?.name || data?.project_name || fallback), files: validateFiles(data?.files ?? data) }
 }
 
 function jobId(value) {
@@ -69,24 +73,54 @@ function jobId(value) {
   return encodeURIComponent(value)
 }
 
-function projectFromJob(job, fallback) {
-  if (job.files) return parseProject(job, fallback)
-  const output = job.output ?? job.result?.output ?? (job.result?.files && job.result) ??
-    job.result?.text ?? job.result ?? job.answer ?? job.report
-  if (output != null && output !== '') return parseProject(output, fallback)
+// Result envelopes and trailing events often contain only a status or worker metadata.
+// A candidate with files must still pass the full project validation.
+function candidate(value) {
+  if (typeof value === 'string' && !/^[{\[\x60]/.test(value.trim())) return
+  const data = projectData(value)
+  if (Array.isArray(data) || data?.files !== undefined || data?.['blasto.toml'] !== undefined ||
+      data?.['src/main.blasto'] !== undefined) return data
+}
 
-  // Core workers may return the answer in a message followed by a result containing just "review".
+function projectFromEvents(events, fallback) {
   // Ignore status, command and reasoning events. Never surface raw worker logs to the renderer.
-  const events = Array.isArray(job.events) ? job.events : []
-  for (const event of events.slice().reverse()) {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const event = events[i]
     if (!['message', 'result', 'output', 'completed', 'final'].includes(event?.type ?? event?.kind)) continue
-    const value = event.output ?? event.text ?? event.message ?? event.data?.item?.text ??
-      event.data?.result ?? event.data?.text ?? event.summary
-    if ((value && typeof value === 'object') || (typeof value === 'string' && /^[{\[\x60]/.test(value.trim()))) {
-      return parseProject(value, fallback)
-    }
+    const value = candidate(event.output ?? event.text ?? event.message ?? event.data?.item?.text ??
+      event.data?.result ?? event.data?.text ?? event.summary)
+    if (value) return parseProject(value, fallback)
   }
-  return parseProject(events.filter(e => e?.type === 'stdout').map(e => e.summary).join('\n'), fallback)
+  const stdout = events.filter(e => e?.type === 'stdout').map(e => e.summary).join('\n')
+  return stdout ? parseProject(stdout, fallback) : null
+}
+
+const fingerprint = data => createHash('sha256').update(JSON.stringify(data)).digest('hex')
+
+function projectFromJob(job, events, fallback, previous, started) {
+  const result = job.result
+  const output = job.files ? job : job.output ?? candidate(result?.output) ?? candidate(result) ??
+    candidate(result?.text) ?? job.answer ?? job.report
+  const direct = output != null && output !== '' ? parseProject(output, fallback) : null
+  // Core may keep returning an old direct result even after a worker message supersedes it.
+  // Retain only fingerprints and the event position alongside the validated preview.
+  const prior = previous?.boundary
+  const boundary = {
+    output: direct && fingerprint(direct),
+    count: Array.isArray(job.events) ? events.length : null,
+    last: events.length && fingerprint(events.at(-1))
+  }
+  const changed = project => !previous || project.name !== previous.name || !isDeepStrictEqual(project.files, previous.files)
+  if (direct && boundary.output !== prior?.output && changed(direct)) return { ...direct, boundary }
+
+  // If Core replaced the event history, compare the answer with the previous preview instead.
+  const continued = prior && prior.count !== null && events.length >= prior.count &&
+    (!prior.count || fingerprint(events[prior.count - 1]) === prior.last)
+  const answer = projectFromEvents(continued ? events.slice(prior.count) : events, fallback)
+  if (answer && (continued || started || changed(answer))) return { ...answer, boundary }
+  if (started && direct && !changed(direct)) return { ...direct, boundary }
+  if (previous) return null
+  throw new Error('invalidProject')
 }
 
 function generator({ origin, token, request = fetch, pause = wait, signal }) {
@@ -115,11 +149,12 @@ function generator({ origin, token, request = fetch, pause = wait, signal }) {
     const prompt = promptFor(options, current)
     const route = routing(options)
     progress({ phase: 'submitting' })
-    let id
+    let id, previous, started = false
     if (current?.id) {
       try {
         await append(current.id, description)
         id = current.id
+        previous = current
       } catch (error) {
         if (![404, 409, 410, 422].includes(error.status)) throw error
       }
@@ -136,14 +171,18 @@ function generator({ origin, token, request = fetch, pause = wait, signal }) {
     for (let attempt = 0; attempt < 450; attempt++) {
       const job = await call(path)
       const status = job?.status?.toLowerCase()
+      const events = Array.isArray(job?.events) ? job.events : []
       if (['failed', 'cancelled', 'canceled', 'error', 'stopped', 'paused', 'blocked', 'rejected', 'needs_human', 'deleted'].includes(status)) {
         throw new Error('generationFailed')
       }
       if (['review', 'completed', 'complete', 'succeeded', 'success', 'done', 'finished'].includes(status)) {
-        return { ...projectFromJob(job, current?.name ?? description), type, id }
+        const project = projectFromJob(job, events, current?.name ?? description, previous, started)
+        if (project) return { ...project, type, id }
+      } else if (status) {
+        started = true
       }
       progress({ phase: ['waiting', 'queued', 'pending'].includes(status) ? 'queued' : 'generating',
-        events: Array.isArray(job?.events) ? job.events.length : 0 })
+        events: events.length })
       await pause(2000, undefined, { signal })
     }
     throw new Error('timedOut')

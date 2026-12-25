@@ -21,6 +21,9 @@
     "build": "npm run bundle && electron-builder --publish never",
     "build:signed": "npm run bundle && electron-builder --config electron-builder.signed.js --publish never"
   },
+  "dependencies": {
+    "smol-toml": "1.9.1"
+  },
   "devDependencies": {
     "electron": "^42.0.0",
     "electron-builder": "^26.0.12",

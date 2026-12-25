@@ -87,6 +87,15 @@ test('persistence only keeps validated public settings and secrets require OS-ba
   assert.equal(memory.read(), null)
 })
 
+test('a failed vault deletion still discards the in-memory credential', t => {
+  const file = path.join(temp(t), 'core.bin')
+  const vault = createVault(file, { isEncryptionAvailable: () => false })
+  vault.save({ access: randomBytes(24).toString('hex') })
+  fs.mkdirSync(file)
+  assert.throws(() => vault.save(null))
+  assert.equal(vault.read(), null)
+})
+
 test('main keeps the GitHub token scoped to its repo, filters errors and rejects arbitrary downloads', async t => {
   const store = createStore(path.join(temp(t), 'settings'))
   const token = randomBytes(24).toString('hex')
@@ -104,6 +113,31 @@ test('main keeps the GitHub token scoped to its repo, filters errors and rejects
   assert.equal((await client.invoke('toString')).error, 'invalidInput')
   await client.invoke('save', { ...defaults, repo: 'new/other', token: '', remove: false })
   assert.equal(saved, null)
+})
+
+test('the separate updater download rejection is handled once, with or without an error event', async () => {
+  const messages = []
+  let rejectDownload
+  const updater = Object.assign(new EventEmitter(), {
+    checkForUpdates: async () => ({
+      downloadPromise: new Promise((resolve, reject) => { rejectDownload = reject })
+    })
+  })
+  const check = updates(updater, {
+    showMessageBox: async ({ message }) => { messages.push(message) }
+  }, key => key, () => true)
+  for (const emitError of [false, true]) {
+    await check(true)
+    const failure = new Error('download failed')
+    if (emitError) updater.emit('error', failure)
+    rejectDownload(failure)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(messages.splice(0), ['unavailable'])
+  }
+  await check(false)
+  rejectDownload(new Error('checksum failed'))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(messages, [])
 })
 
 test('updater rejects downgrades and installs only on explicit acceptance', async () => {

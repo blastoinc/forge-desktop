@@ -7,11 +7,11 @@ const { TARGETS } = require('../shared/project')
 
 const labels = Object.fromEntries(Object.entries(TARGETS).map(([id, value]) => [id, value.label]))
 const safeErrors = new Set(['invalidProject', 'invalidInput', 'needAuth', 'needGitHub', 'timedOut',
-  'checksumFailed', 'invalidArchive', 'generationFailed', 'busy', 'cancelled'])
+  'checksumFailed', 'invalidArchive', 'generationFailed', 'busy', 'cancelled', 'logoutStorageFailed'])
 
 function controller({ store, github, sso, languages, appearance, downloads, show, emit, update, request = fetch }) {
   let project, builds, active
-  const fetching = new Set()
+  const fetching = new Map()
   const language = () => negotiate(store.get().language, languages)
   const credentials = () => {
     const secret = github.read()
@@ -26,6 +26,7 @@ function controller({ store, github, sso, languages, appearance, downloads, show
   }
   function reset() {
     active?.abort()
+    for (const transfer of fetching.values()) transfer.abort()
     active = project = builds = null
     emit({ kind: 'reset' })
   }
@@ -92,9 +93,12 @@ function controller({ store, github, sso, languages, appearance, downloads, show
   async function saveBinary(target) {
     const source = builds?.artifact(target)
     if (!source || fetching.has(target)) throw new Error('invalidInput')
-    fetching.add(target)
+    const transfer = new AbortController()
+    fetching.set(target, transfer)
     try {
-      const file = await download(source, downloads, percent => emit({ kind: 'download', target, percent }))
+      const file = await download({ ...source, signal: transfer.signal }, downloads,
+        percent => emit({ kind: 'download', target, percent }))
+      transfer.signal.throwIfAborted()
       show(file)
     } finally { fetching.delete(target) }
   }

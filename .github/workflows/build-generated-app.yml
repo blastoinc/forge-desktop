@@ -48,6 +48,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - &manifest-parser
+        name: Install the locked TOML parser
+        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
       - id: plan
         run: node scripts/generated-app.js plan
 
@@ -72,6 +75,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - *manifest-parser
       - name: Verify compiler against SHA256SUMS and run blasto build --release
         env:
           TARGET: ${{ matrix.target }}

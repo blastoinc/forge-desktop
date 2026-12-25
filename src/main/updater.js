@@ -4,15 +4,17 @@ function updates(updater, dialog, translate, enabled, checked) {
   updater.autoInstallOnAppQuit = false
   updater.allowDowngrade = false
   updater.allowPrerelease = false
-  updater.on('error', () => {
+  function failed() {
     if (manual) message('unavailable')
     manual = false
-  })
+  }
+  updater.on('error', failed)
   updater.on('update-not-available', () => {
     if (manual) message('current')
     manual = false
   })
   updater.on('update-downloaded', async () => {
+    manual = false
     if (!enabled()) return
     const { response } = await dialog.showMessageBox({
       message: translate('ready'), detail: checked?.(), buttons: ['restart', 'later'].map(k => translate(k)), cancelId: 1
@@ -22,11 +24,10 @@ function updates(updater, dialog, translate, enabled, checked) {
   return async (interactive = false) => {
     if (!enabled()) return interactive && message('unavailable')
     manual = interactive
-    try { await updater.checkForUpdates() }
-    catch {
-      if (manual) message('unavailable')
-      manual = false
-    }
+    try {
+      const result = await updater.checkForUpdates()
+      result?.downloadPromise?.catch(failed)
+    } catch { failed() }
   }
 }
 module.exports = { updates }

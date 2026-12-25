@@ -8,6 +8,7 @@ const SIGNER = 'Blasto Inc.'
 // Leave space for the other dispatch inputs within the GitHub payload limit.
 const MAX_BYTES = 45000
 const MAX_FILES = 64
+const MAIN = 'src/main.blasto'
 const reserved = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i
 const invalid = () => { throw new Error('invalidProject') }
 
@@ -34,6 +35,27 @@ function validatePath(path) {
   return path
 }
 
+function validateManifest(content) {
+  // Only the desktop and the unsigned runner jobs handle project sources.
+  const { parse } = require('smol-toml')
+  let manifest
+  try { manifest = parse(content, { unsafeKeyBehaviour: 'throw' }) }
+  catch { invalid() }
+
+  // Dotted keys, inline tables and arrays of tables can all declare entry points.
+  const tables = [manifest]
+  while (tables.length) {
+    for (const [key, value] of Object.entries(tables.pop())) {
+      if (/^(entry([-_]?point)?|main)$/i.test(key) && value !== MAIN) invalid()
+      if (/^bin$/i.test(key)) {
+        const bins = Array.isArray(value) ? value : [value]
+        if (!bins.length || bins.some(bin => (typeof bin === 'string' ? bin : bin.path) !== MAIN)) invalid()
+      }
+      if (typeof value === 'object') tables.push(value)
+    }
+  }
+}
+
 function validateFiles(input) {
   if (!input || typeof input !== 'object' || Object.keys(input).length > MAX_FILES) invalid()
   const entries = Array.isArray(input) ? input : Object.entries(input).map(([path, content]) => ({ path, content }))
@@ -47,8 +69,10 @@ function validateFiles(input) {
     seen.add(path.toLowerCase())
     return { path, content }
   })
-  if (!seen.has('blasto.toml') || !files.some(f => f.path === 'src/main.blasto') ||
+  const manifest = files.find(f => f.path === 'blasto.toml')
+  if (!manifest || !files.some(f => f.path === MAIN) ||
       Buffer.byteLength(JSON.stringify({ files })) > MAX_BYTES) invalid()
+  validateManifest(manifest.content)
   return files
 }
 

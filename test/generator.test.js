@@ -73,14 +73,15 @@ test('discovers publicly, loads allowed provider models, submits typed task and 
   const provider = { provider: 'test', type: 'backend', models: [{ model: 'writer-v1' }, { model: 'disabled', allowed: false }] }
   const api = server([{ capabilities: {} }, { providers: [provider, { ...provider, connected: false }] },
     { task_ids: ['job:42'] }, { status: 'queued' }, { status: 'running', events: [{ type: 'start' }] },
-    { status: 'completed', output: JSON.stringify(project) }])
+    { status: 'completed', output: JSON.stringify(project), events: [{ type: 'start' }] }])
   await api.capabilities()
   const models = await api.models()
   assert.deepEqual(models, [{ model: 'writer-v1', provider: 'test' }])
   assert.deepEqual(catalog({}), [])
   const updates = []
-  const result = await api.generate({ ...input, ...models[0], speed_mode: 'fast' }, data => updates.push(data))
+  const { boundary, ...result } = await api.generate({ ...input, ...models[0], speed_mode: 'fast' }, data => updates.push(data))
   assert.deepEqual(result, { ...project, id: 'job:42' })
+  assert.equal(boundary.count, 1)
   assert.deepEqual(api.calls.map(c => c.path), ['/api/capabilities', '/api/ai/models', '/api/tasks/submit',
     '/api/jobs/job%3A42', '/api/jobs/job%3A42', '/api/jobs/job%3A42'])
   assert.deepEqual(updates.at(-1), { phase: 'generating', events: 1 })
@@ -92,7 +93,7 @@ test('discovers publicly, loads allowed provider models, submits typed task and 
 
 test('append uses text, while 409 triggers a new task with all current files', async () => {
   const current = { ...project, id: 'job' }
-  const active = server([{ ok: true }, { status: 'done', files }])
+  const active = server([{ ok: true }, { status: 'running' }, { status: 'done', files }])
   assert.deepEqual((await active.generate(input, undefined, current)).files, files)
   assert.deepEqual(active.calls[0], { path: '/api/jobs/job/append', method: 'POST', body: { text: input.description } })
   const closed = server([new Response(null, { status: 409 }), { task_ids: ['next'] },
@@ -101,7 +102,70 @@ test('append uses text, while 409 triggers a new task with all current files', a
   const followUp = closed.calls[1]
   assert.equal(followUp.path, '/api/tasks/submit')
   assert.ok(followUp.body.prompt.includes(JSON.stringify(files)))
-  assert.equal(followUp.body.model, undefined)
+  for (const field of ['model', 'provider', 'speed_mode']) assert.ok(!Object.hasOwn(followUp.body, field))
+})
+
+test('an accepted append waits through repeated terminal snapshots for the revised project', async () => {
+  const saved = { status: 'review', result: project }
+  const revised = [files[0], { ...files[1], content: 'function main(): void {}' }]
+  const api = server([{ id: 'same' }, saved, { ok: true }, saved,
+    { status: 'completed', output: JSON.stringify(project) }, { status: 'completed', files: revised }])
+  const current = await api.generate(input)
+  const updates = []
+  const next = await api.generate(input, event => updates.push(event.phase), current)
+  assert.equal(next.id, current.id)
+  assert.deepEqual(next.files, revised)
+  assert.deepEqual(updates, ['submitting', 'generating', 'generating'])
+  assert.equal(api.calls.filter(call => call.method === 'POST').length, 2)
+})
+
+test('append uses the next worker answer even if the direct result is stale or the files are unchanged', async () => {
+  const message = { type: 'message', text: JSON.stringify(project) }
+  const status = { type: 'result', summary: 'review' }
+  const events = [message, status]
+  const saved = { status: 'review', result: 'review', events }
+  const current = await server([{ id: 'job' }, saved]).generate(input)
+  for (const name of [project.name, 'revised']) {
+    const answer = { type: 'message', text: JSON.stringify({ name, files }) }
+    const api = server([{ ok: true }, saved, { ...saved, events: [...events, status] },
+      { ...saved, output: project, events: [...events, status, answer] }])
+    const next = await api.generate(input, undefined, current)
+    assert.equal(next.name, name)
+    assert.equal(next.boundary.count, 4)
+    assert.equal(api.calls.length, 4)
+  }
+})
+
+test('append cannot return an old review when the new turn fails', async () => {
+  const api = server([{ ok: true }, { status: 'review', output: project }, { status: 'failed' }])
+  await assert.rejects(api.generate(input, undefined, { ...project, id: 'job' }), /generationFailed/)
+})
+
+test('a second refinement cannot reuse the older direct result that a worker answer superseded', async () => {
+  const first = { status: 'review', output: project, events: [] }
+  const answer = name => ({ type: 'message', text: JSON.stringify({ name, files }) })
+  const second = { ...first, events: [answer('second')] }
+  const third = { ...first, events: [...second.events, answer('third')] }
+  const api = server([{ id: 'job' }, first, { ok: true }, second, { ok: true }, second, third])
+  const original = await api.generate(input)
+  const refined = await api.generate(input, undefined, original)
+  assert.equal(refined.name, 'second')
+  assert.equal((await api.generate(input, undefined, refined)).name, 'third')
+})
+
+test('status and metadata results permit a worker message, while invalid project files still fail', async () => {
+  const events = [
+    { type: 'message', text: JSON.stringify(project) },
+    { type: 'result', data: { result: { status: 'review' } } }
+  ]
+  const fromResult = result => server([{ id: 'job' }, { status: 'review', result, events }]).generate(input)
+  for (const result of ['review', 'completed', { status: 'review', model: 'example' },
+    { text: 'review' }, { output: { status: 'review' } }, JSON.stringify({ status: 'review' })]) {
+    assert.deepEqual((await fromResult(result)).files, files)
+  }
+  for (const result of [{ files: [] }, { output: { files: [files[1]] } }, JSON.stringify({ files: [] })]) {
+    await assert.rejects(fromResult(result), /invalidProject/)
+  }
 })
 
 test('no unauthenticated submissions, cross-origin redirects, unsafe job IDs or silent failure', async () => {

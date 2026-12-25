@@ -16,6 +16,7 @@ SETTINGS_FILE = "blastospec.enforcement.json"
 SKIP_DIRS = {".git", "node_modules", "vendor", "target", "build", "dist", "dist-app", "out", "coverage", ".dart_tool", ".build", "Pods", "spec", "docs", "test", "tests", "__pycache__", ".wrangler", "examples", "verification", ".github", "benchmarks"}
 SOURCE_EXT = {".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".py", ".dart", ".rs", ".swift", ".kt"}
 METHODS = "GET|POST|PUT|PATCH|DELETE|WS|HEAD|OPTIONS"
+CORE_SSO_PATHS = {"/.well-known/openid-configuration", "/authorize", "/token", "/logout"}
 QUOTE = "[\"'\x60]"
 INTERP = r"\$(?:\w+|\{(?:[^{}]|\{[^}]*\})*\})"
 
@@ -108,7 +109,7 @@ def code_routes(root):
             full = p
             if dart and not re.match(r"^/(api|v1)/", full):
                 full = "/api" + full
-            if not re.match(r"^/(api|v1)/", full):
+            if not re.match(r"^/(api|v1)/", full) and full not in CORE_SSO_PATHS:
                 return
             key = (method + " " if method else "") + norm(full)
             routes.setdefault(key, rel)
@@ -118,7 +119,7 @@ def code_routes(root):
         for m in re.finditer(r"(?:pathname|path|url\.pathname)\s*===?\s*[\"'](/(?:api|v1)/[^\"']*)[\"']", text):
             add("", m.group(1))
         if file.suffix == ".js":
-            for m in re.finditer(QUOTE + r"(/(?:api|v1)/[^\x22'\x60\s]*)", text):
+            for m in re.finditer(QUOTE + r"(/[^\x22'\x60\s]*)" + QUOTE, text):
                 add("", m.group(1))
         if dart:
             pattern = r"(?:request|_call|_list)\(\s*(['\"])(/[A-Za-z](?:[^'\"$]|" + INTERP + r")*)\1([^)]*)"

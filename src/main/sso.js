@@ -97,8 +97,8 @@ function ssoManager({ settings, language, theme, request, open, vault, done, end
 
   function save(next) {
     session = next
-    vault.save(next)
-    if (!next) ended()
+    try { vault.save(next) }
+    finally { if (!next) ended() }
   }
   function cancel() {
     flow?.close()
@@ -180,15 +180,21 @@ function ssoManager({ settings, language, theme, request, open, vault, done, end
     }
     return refreshing.promise
   }
-  async function signOut() {
-    const previous = active() && session
-    forget()
+  async function logout(previous) {
     if (!previous) return true
     if (!previous.logoutUrl) return false
     try {
       const { status } = await request(previous.logoutUrl, { client_id: previous.clientId, id_token_hint: previous.idToken })
       return status >= 200 && status < 400
     } catch { return false }
+  }
+  async function signOut() {
+    const previous = active() && session
+    let cleared = true
+    try { forget() } catch { cleared = false }
+    const confirmed = await logout(previous)
+    if (!cleared) throw new Error('logoutStorageFailed')
+    return confirmed
   }
   return { signIn, signOut, token, forget, cancel, signedIn: () => !!active() }
 }

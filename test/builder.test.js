@@ -34,8 +34,11 @@ test('dispatches validated payload and polls one run, preserving a successful ta
       default: assert.fail('Unexpected action route')
     }
   }
-  const api = builder({ repo, token, request, pause })
+  const polling = new AbortController()
+  const api = builder({ repo, token, request, pause, signal: polling.signal })
   await api.build(project, { targets: [windows, linux], sign: true }, event => records.push(event))
+  polling.abort()
+  assert.ok(!api.artifact(windows).signal?.aborted)
   assert.equal(dispatch.ref, 'main')
   const { project_payload, request_id, ...inputs } = dispatch.inputs
   assert.ok(request_id)
@@ -88,4 +91,7 @@ test('bad repository, missing token, targets and invalid projects cannot trigger
   const api = builder({ repo, token, request: () => assert.fail('No dispatch expected') })
   await assert.rejects(api.build(project, { ...options, targets: ['anything'] }), /invalidProject/)
   await assert.rejects(api.build({ ...project, files: [] }, options), /invalidProject/)
+  const files = [{ path: 'blasto.toml', content: '[package]\nentry = "src/other.blasto"' },
+    project.files[1], { path: 'src/other.blasto', content: 'function main(): void {}' }]
+  await assert.rejects(api.build({ ...project, files }, options), /invalidProject/)
 })
