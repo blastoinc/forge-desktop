@@ -40,7 +40,7 @@ The desktop and runner parse `blasto.toml`. Omit the entry point to use the defa
 | `aarch64-apple-darwin` | macOS arm64 | `darwin-arm64.tar.gz` |
 | `x86_64-unknown-linux-gnu` | Ubuntu x64 | `linux-x64.tar.gz` |
 
-The workflow verifies the official [Blasto compiler release](https://github.com/blastoinc/blasto/releases) archive against `SHA256SUMS`, then runs `blasto build --release` on the native runner. Native modules in 0.7.0 require omitting `--target`. Final artifacts are `binary-<target>` and `manifest-<target>`. The full binary archive includes `build-manifest.json`, `SHA256SUMS` and any detached signatures. The separate manifest lets the app show build status without downloading all binaries.
+The workflow verifies the official [Blasto compiler release](https://github.com/blastoinc/blasto/releases) archive against `SHA256SUMS`, then runs `blasto build --release` on the native runner. Native modules in 0.7.0 require omitting `--target`. Final artifacts are `binary-<target>` and `manifest-<target>`. The full binary archive includes `build-manifest.json`, `SHA256SUMS` and any detached signatures. Signed Linux artifacts also include `SHA256SUMS.asc` and `blasto-release-key.asc`. The separate manifest lets the app show build status without downloading all binaries.
 
 ## Verification and packaging
 

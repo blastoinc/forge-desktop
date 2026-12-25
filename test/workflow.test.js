@@ -51,9 +51,12 @@ test('workflow isolates compilation and verifies signing before checksums', () =
   assert.match(workflowFile, /sign-linux\.js/)
   for (const platform of ['windows', 'mac', 'linux']) {
     const check = signing.steps.find(s => s.id === platform)
-    assert.match(check.if, /config\.outputs\.enabled == 'true'/)
+    assert.match(check.if, /inputs\.sign/)
+    assert.doesNotMatch(check.if, /enabled/)
     assert.ok(signing.steps.indexOf(check) < signing.steps.findIndex(s => s.run === 'node scripts/generated-app.js manifest'))
   }
+  assert.ok(signing.steps.some(s => s.run === 'node scripts/sign-linux.js --sums output'))
+  assert.doesNotMatch(workflowFile, /--optional|MAC_CERTIFICATE|APPLE_ID|config\.outputs\.enabled/)
   assert.match(fs.readFileSync('scripts/verify-windows.ps1', 'utf8'), /TimeStamperCertificate[\s\S]*-cne \$env:AZURE_SIGNER_NAME/)
 })
 
@@ -117,7 +120,7 @@ test('compiler digest requires exactly one matching asset and a correct checksum
   assert.throws(() => verified(binary, sums + sums, name))
 })
 
-test('only workflow main is eligible for signing and missing credentials select unsigned builds', t => {
+test('only workflow main is eligible for signing and missing credentials fail closed', t => {
   const dir = temp(t)
   const event = path.join(dir, 'event.json')
   const output = path.join(dir, 'output')
@@ -128,8 +131,7 @@ test('only workflow main is eligible for signing and missing credentials select 
   env.GITHUB_REF = 'refs/heads/main'
   run('scripts/generated-app.js', 'plan')
   assert.ok(fs.readFileSync(output, 'utf8').startsWith('matrix='))
-  run('scripts/signing.js', '--optional')
-  assert.match(fs.readFileSync(output, 'utf8'), /enabled=false/)
+  assert.throws(() => run('scripts/signing.js'), error => /Signing is on, but these are missing/.test(error.stderr))
 })
 
 test('runner and desktop agree on both signed and unsigned manifest fields and SHA256SUMS', t => {
@@ -141,4 +143,18 @@ test('runner and desktop agree on both signed and unsigned manifest fields and S
     assert.deepEqual(parseManifest(JSON.parse(fs.readFileSync(path.join(dir, 'build-manifest.json'))), windows, options), data)
     assert.equal(fs.readFileSync(path.join(dir, 'SHA256SUMS'), 'utf8'), hash(binary) + '  hello.exe\n')
   }
+})
+
+test('requested signing cannot write an unsigned generated manifest', t => {
+  const dir = temp(t)
+  const event = path.join(dir, 'event.json')
+  fs.writeFileSync(event, JSON.stringify({ inputs: { ...inputs, targets: windows } }))
+  fs.mkdirSync(path.join(dir, 'output'))
+  fs.writeFileSync(path.join(dir, 'output', 'hello.exe'), binary)
+  const env = {
+    ...process.env, GITHUB_EVENT_PATH: event, TARGET: windows, VERIFIED: 'skipped'
+  }
+  assert.throws(() => execFileSync(process.execPath, [path.join(process.cwd(), 'scripts/generated-app.js'), 'manifest'], {
+    cwd: dir, env, stdio: 'pipe'
+  }))
 })

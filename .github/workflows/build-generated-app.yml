@@ -26,7 +26,7 @@ on:
         type: string
         default: "0.7.0"
       sign:
-        description: Request Blasto Inc. signing when configured on main
+        description: Request Blasto Inc. signing. Missing credentials fail the job.
         type: boolean
         default: false
       request_id:
@@ -116,8 +116,7 @@ jobs:
           path: incoming
       - id: stage
         run: node scripts/generated-app.js stage
-      - name: Check optional platform credentials
-        id: config
+      - name: Require platform credentials
         if: inputs.sign
         env: &credentials
           AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
@@ -127,17 +126,17 @@ jobs:
           AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
           AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
           AZURE_SIGNER_NAME: ${{ secrets.AZURE_SIGNER_NAME || secrets.REPOSITORY_SIGNER_NAME }}
-          CSC_LINK: ${{ secrets.MAC_CERTIFICATE }}
-          CSC_KEY_PASSWORD: ${{ secrets.MAC_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ vars.APPLE_API_KEY_ID || secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ vars.APPLE_API_ISSUER_ID || secrets.APPLE_API_ISSUER_ID }}
           LINUX_GPG_PRIVATE_KEY: ${{ secrets.LINUX_GPG_PRIVATE_KEY }}
           LINUX_GPG_PASSPHRASE: ${{ secrets.LINUX_GPG_PASSPHRASE }}
           LINUX_GPG_FINGERPRINT: ${{ secrets.LINUX_GPG_FINGERPRINT || vars.LINUX_GPG_FINGERPRINT }}
-        run: node scripts/signing.js --optional
+        run: node scripts/signing.js
       - name: Log in to Azure using OIDC
-        if: runner.os == 'Windows' && steps.config.outputs.enabled == 'true'
+        if: runner.os == 'Windows' && inputs.sign
         uses: azure/login@v3
         env:
           AZURE_CORE_OUTPUT: none
@@ -146,7 +145,7 @@ jobs:
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       - name: Sign the Windows executable
-        if: runner.os == 'Windows' && steps.config.outputs.enabled == 'true'
+        if: runner.os == 'Windows' && inputs.sign
         uses: azure/artifact-signing-action@v2
         with:
           endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
@@ -161,19 +160,19 @@ jobs:
           exclude-azure-cli-credential: false
       - name: Verify Authenticode publisher and timestamp
         id: windows
-        if: runner.os == 'Windows' && steps.config.outputs.enabled == 'true'
+        if: runner.os == 'Windows' && inputs.sign
         shell: pwsh
         env:
           AZURE_SIGNER_NAME: ${{ secrets.AZURE_SIGNER_NAME || secrets.REPOSITORY_SIGNER_NAME }}
           BINARY: ${{ steps.stage.outputs.file }}
         run: ./scripts/verify-windows.ps1 -Path $env:BINARY
       - name: Sign, verify and notarize with Developer ID
-        if: runner.os == 'macOS' && steps.config.outputs.enabled == 'true'
+        if: runner.os == 'macOS' && inputs.sign
         id: mac
         env: *credentials
         run: bash scripts/sign-mac.sh "${{ steps.stage.outputs.file }}"
       - name: Sign and verify a detached OpenPGP signature
-        if: runner.os == 'Linux' && steps.config.outputs.enabled == 'true'
+        if: runner.os == 'Linux' && inputs.sign
         id: linux
         env: *credentials
         run: node scripts/sign-linux.js "${{ steps.stage.outputs.file }}"
@@ -181,6 +180,10 @@ jobs:
         env:
           VERIFIED: ${{ steps.windows.outcome == 'success' && 'success' || steps.mac.outcome == 'success' && 'success' || steps.linux.outcome }}
         run: node scripts/generated-app.js manifest
+      - name: Sign Linux checksums and publish the release key
+        if: runner.os == 'Linux' && inputs.sign
+        env: *credentials
+        run: node scripts/sign-linux.js --sums output
       - uses: actions/upload-artifact@v4
         with:
           name: binary-${{ matrix.target }}
