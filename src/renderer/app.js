@@ -6,6 +6,7 @@ const results = new Map()
 let state, project, activity, toastTimer, loggingIn = false
 let models = [], modelRequest = 0
 let repos = [], repoSource = 'none', repoRequest = 0, repoIndex = -1
+let settingsSession = 0, creatingRepo = false
 const selected = () => [...$('targets').querySelectorAll('input:checked')].map(el => el.value)
 const type = () => $('composer').elements.type.value
 const t = (key, values = {}) => state.messages[key].replace(/{{(\w+)}}/g, (_, name) => values[name])
@@ -180,6 +181,9 @@ async function loadRepos() {
 }
 
 function showSettings() {
+  settingsSession++
+  creatingRepo = false
+  $('confirmCreateRepo').disabled = false
   $('core').value = state.core
   $('client').value = state.clientId
   $('repo').value = state.repo
@@ -199,9 +203,17 @@ function showSettings() {
 $('settings').onclick = showSettings
 $('close').onclick = () => $('drawer').close()
 $('drawer').onclose = () => {
+  settingsSession++
+  creatingRepo = false
+  $('confirmCreateRepo').disabled = false
   $('token').value = ''
   hideRepoList()
   $('createRepoForm').hidden = true
+}
+$('drawer').oncancel = event => {
+  if ($('repoList').hidden) return
+  event.preventDefault()
+  hideRepoList()
 }
 $('repo').onfocus = () => { if (repoSource !== 'none') renderRepoList() }
 $('repo').oninput = () => { if (repoSource !== 'none') { repoIndex = -1; renderRepoList() } }
@@ -221,7 +233,11 @@ $('repo').onkeydown = event => {
     event.preventDefault()
     $('repo').value = matches[repoIndex].full_name
     hideRepoList()
-  } else if (event.key === 'Escape') hideRepoList()
+  } else if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    hideRepoList()
+  }
 }
 $('token').onchange = () => loadRepos()
 $('createRepo').onclick = () => {
@@ -230,8 +246,13 @@ $('createRepo').onclick = () => {
   $('newRepoName').focus()
 }
 $('confirmCreateRepo').onclick = async () => {
+  if (creatingRepo) return
   $('configError').textContent = ''
   const token = $('token').value.trim()
+  const session = settingsSession
+  const selectedRepo = $('repo').value
+  creatingRepo = true
+  $('confirmCreateRepo').disabled = true
   try {
     const created = await call('createRepo', {
       name: $('newRepoName').value.trim(),
@@ -239,12 +260,22 @@ $('confirmCreateRepo').onclick = async () => {
       private: $('newRepoPrivate').checked,
       ...(token ? { token } : {})
     })
+    if (session !== settingsSession || !$('drawer').open) return
     if (!repos.some(repo => repo.full_name === created.full_name)) repos.push(created)
     repos.sort((a, b) => a.full_name.localeCompare(b.full_name, 'en', { sensitivity: 'base' }))
+    if ($('repo').value !== selectedRepo) return
     $('repo').value = created.full_name
     $('createRepoForm').hidden = true
     notify('repoCreated')
-  } catch (error) { $('configError').textContent = t(errorKey(error) === 'invalidInput' ? 'createRepoFailed' : errorKey(error)) }
+  } catch (error) {
+    if (session !== settingsSession || !$('drawer').open) return
+    $('configError').textContent = t(errorKey(error) === 'invalidInput' ? 'createRepoFailed' : errorKey(error))
+  } finally {
+    if (session === settingsSession) {
+      creatingRepo = false
+      $('confirmCreateRepo').disabled = false
+    }
+  }
 }
 for (const id of ['newRepoName', 'newRepoOrg']) {
   $(id).onkeydown = event => { if (event.key === 'Enter') event.preventDefault() }

@@ -140,4 +140,7 @@ test('settings keep a typed repository field and an inline create form', () => {
   assert.match(ui, /createRepo/)
   assert.match(ui, /filterRepos/)
   assert.match(ui, /source !== 'none'|repoSource === 'none'|repoSource !== 'none'/)
+  assert.match(ui, /event\.key === 'Escape'[\s\S]*event\.preventDefault\(\)/)
+  assert.match(ui, /\$\('drawer'\)\.oncancel/)
+  assert.match(ui, /session !== settingsSession \|\| !\$\('drawer'\)\.open/)
 })
