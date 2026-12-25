@@ -1,0 +1,36 @@
+{
+  "name": "app-quick-desktop",
+  "productName": "Blasto Quick Desktop",
+  "desktopName": "dev.blasto.quick.desktop",
+  "version": "0.1.0",
+  "description": "Generate and build small Blasto apps with Blasto Core",
+  "author": "Blasto Inc <support@blasto.dev>",
+  "homepage": "https://blasto.dev",
+  "repository": "github:blastoinc/app-quick-desktop",
+  "private": true,
+  "license": "UNLICENSED",
+  "main": "src/main/index.js",
+  "engines": { "node": ">=22.12" },
+  "scripts": {
+    "start": "electron .",
+    "icons": "node scripts/generate-icons.js",
+    "lint:syntax": "node scripts/check-syntax.js",
+    "lint:workflows": "node scripts/check-workflows.js",
+    "test": "node --test test/*.test.js",
+    "bundle": "node scripts/bundle-app.js",
+    "build": "npm run bundle && electron-builder --publish never",
+    "build:signed": "npm run bundle && electron-builder --config electron-builder.signed.js --publish never"
+  },
+  "dependencies": {
+    "smol-toml": "1.9.1"
+  },
+  "devDependencies": {
+    "electron": "^42.0.0",
+    "electron-builder": "^26.0.12",
+    "electron-updater": "^6.6.2",
+    "esbuild": "^0.25.12",
+    "yaml": "^2.8.0",
+    "yauzl": "^3.4.0",
+    "yazl": "^3.3.1"
+  }
+}

@@ -1,0 +1,48 @@
+appId: dev.blasto.quick.desktop
+productName: Blasto Quick Desktop
+asar: true
+extraMetadata:
+  main: dist-app/main.js
+files:
+  - dist-app/**/*
+  - assets/icon-256.png
+  - LICENSE
+  - package.json
+  - "!**/*.map"
+  - "!src/**/*"
+  - "!test/**/*"
+  - "!spec/**/*"
+  - "!scripts/**/*"
+  - "!node_modules/**/*"
+icon: build/icon.png
+artifactName: "Blasto-Quick-Desktop-${version}-${arch}.${ext}"
+mac:
+  category: public.app-category.developer-tools
+  hardenedRuntime: true
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  target:
+    - target: dmg
+      arch: [arm64]
+    - target: zip
+      arch: [arm64]
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+linux:
+  syncDesktopName: true
+  category: Development
+  target:
+    - target: AppImage
+      arch: [x64]
+    - target: deb
+      arch: [x64]
+publish:
+  provider: github
+  owner: blastoinc
+  repo: app-quick-desktop
+  releaseType: draft
