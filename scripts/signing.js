@@ -37,6 +37,7 @@ function signedConfig(platform = process.platform, env = process.env) {
   const config = { extends: './electron-builder.yml' }
   if (platform === 'darwin') {
     config.mac = { forceCodeSigning: true, notarize: true, hardenedRuntime: true }
+    config.dmg = { sign: true }
   }
   if (platform === 'linux') config.afterAllArtifactBuild = './scripts/sign-linux.js'
   if (platform === 'win32') {

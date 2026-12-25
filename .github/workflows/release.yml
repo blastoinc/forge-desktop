@@ -99,6 +99,10 @@ jobs:
             spctl --assess --type execute --verbose "$app"
           done
           for image in dist/*.dmg; do
+            codesign --verify --strict --verbose=2 "$image"
+            details=$(codesign --display --verbose=4 "$image" 2>&1)
+            grep -Fq 'Authority=Developer ID Application: Blasto Inc' <<< "$details"
+            grep -Fq "TeamIdentifier=$APPLE_TEAM_ID" <<< "$details"
             xcrun notarytool submit "$image" --key "$key" --key-id "$APPLE_API_KEY_ID" \
               --issuer "$APPLE_API_ISSUER_ID" --wait
             xcrun stapler staple "$image"
@@ -147,6 +151,7 @@ jobs:
             [System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
           if ([string]::IsNullOrWhiteSpace($publisher)) { throw 'The signed Windows publisher is empty.' }
           "AZURE_SIGNER_NAME=$publisher" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          node scripts/pin-windows-publisher.js dist/win-unpacked "$publisher"
       - name: Build and sign the Windows installer
         if: env.SIGN_RELEASE == 'true' && runner.os == 'Windows'
         shell: pwsh

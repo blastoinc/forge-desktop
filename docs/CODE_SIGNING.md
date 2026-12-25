@@ -23,7 +23,7 @@ Configure these **variables** to match the Artifact Signing account used by blas
 
 The optional **secret** `AZURE_SIGNER_NAME` is the exact certificate publisher simple name. If it is set, verification requires an exact case-sensitive publisher match. If it is unset, verification requires a non-empty publisher on the signed binary. Never put a certificate or an Azure client secret in the repository.
 
-The job grants `id-token: write` to use OIDC with `azure/login@v3`. `azure/artifact-signing-action@v2` signs with SHA256 and a SHA256 RFC3161 timestamp from `http://timestamp.acs.microsoft.com`. `scripts/verify-windows.ps1` checks Authenticode with `Get-AuthenticodeSignature`: `Status` must be `Valid`, a timestamp must be present, and the publisher must pass the check above. For Quick Desktop itself, sign the unpacked app and helper `.exe` files first, verify them, then sign the installer components through `scripts/sign-windows.js` and `scripts/sign-windows.ps1`. The signed configuration sets electron-updater's expected publisher when the name is known. Generated Windows apps sign the `.exe` and verify it before checksums.
+The job grants `id-token: write` to use OIDC with `azure/login@v3`. `azure/artifact-signing-action@v2` signs with SHA256 and a SHA256 RFC3161 timestamp from `http://timestamp.acs.microsoft.com`. `scripts/verify-windows.ps1` checks Authenticode with `Get-AuthenticodeSignature`: `Status` must be `Valid`, a timestamp must be present, and the publisher must pass the check above. For Quick Desktop itself, sign the unpacked app and helper `.exe` files first, verify them, then pin the verified publisher into `resources/app-update.yml` with `scripts/pin-windows-publisher.js` before the installer build. The later `--prepackaged` pass does not rewrite that file. Then sign the installer components through `scripts/sign-windows.js` and `scripts/sign-windows.ps1`. Generated Windows apps sign the `.exe` and verify it before checksums.
 
 ## Apple silicon
 
@@ -38,7 +38,7 @@ Configure the following repository settings.
 | Variable | `APPLE_API_ISSUER_ID` | API issuer ID |
 | Variable | `APPLE_TEAM_ID` | Apple Developer Team ID |
 
-The workflow maps the certificate and password to `CSC_LINK` and `CSC_KEY_PASSWORD` for electron-builder. Generated binaries use a temporary keychain, hardened runtime, a timestamp and a Blasto Inc. Developer ID check that includes `APPLE_TEAM_ID`. The signing script submits a ZIP with `notarytool` and the API key, then requires acceptance. Quick Desktop packages use electron-builder notarization and hardened runtime, then notarize and staple each `.app` and `.dmg`. Verification requires `codesign --verify --deep --strict`, `stapler validate` and `spctl --assess`.
+The workflow maps the certificate and password to `CSC_LINK` and `CSC_KEY_PASSWORD` for electron-builder. Generated binaries use a temporary keychain, hardened runtime, a timestamp and a Blasto Inc. Developer ID check that includes `APPLE_TEAM_ID`. The signing script submits a ZIP with `notarytool` and the API key, then requires acceptance. Quick Desktop packages use electron-builder notarization, hardened runtime and `dmg.sign: true`, then notarize and staple each `.app` and `.dmg`. Verification requires `codesign --verify --deep --strict` on the app, `codesign --verify` on the DMG, `stapler validate` and `spctl --assess`.
 
 ## Linux x64
 
