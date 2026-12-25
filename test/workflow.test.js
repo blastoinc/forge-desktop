@@ -20,10 +20,12 @@ test('workflow validates exactly one project source and selects only requested n
   const { include, options: actual } = plan(inputs)
   assert.deepEqual(actual, options)
   assert.deepEqual(include.map(i => i.runner), ['windows-latest', 'macos-latest', 'ubuntu-latest'])
-  assert.deepEqual(include.map(i => i.environment), ['blasto-windows-signing', 'blasto-mac-signing', 'blasto-linux-signing'])
+  assert.deepEqual(include.map(i => i.platform), ['win32', 'darwin', 'linux'])
+  assert.ok(include.every(i => i.environment === undefined))
   assert.deepEqual(include.map(i => TARGETS[i.target].asset), ['win32-x64.zip', 'darwin-arm64.tar.gz', 'linux-x64.tar.gz'])
   const ref = { ...inputs, project_payload: '', project_ref: 'feature/hello', sign: 'false', targets: linux, app_type: 'desktop' }
-  assert.equal(plan(ref).include[0].environment, 'unsigned')
+  assert.equal(plan(ref).options.sign, false)
+  assert.equal(plan({ ...inputs, sign: undefined }).options.sign, true)
   for (const bad of [{ project_ref: 'main' }, { project_payload: '' }, { sign: 'invalid' },
     { project_payload: 'xyz' }, { app_type: 'other' }, { targets: 'windows' }, { blasto_version: '../latest' }]) {
     assert.throws(() => plan({ ...inputs, ...bad }))
@@ -33,11 +35,13 @@ test('workflow validates exactly one project source and selects only requested n
 
 test('workflow isolates compilation and verifies signing before checksums', () => {
   assert.equal(workflow.on.workflow_dispatch.inputs.blasto_version.default, '0.7.0')
+  assert.equal(workflow.on.workflow_dispatch.inputs.sign.default, true)
   const { compile, package: signing } = workflow.jobs
   const installsParser = job => job.steps.some(step => step.run?.startsWith('npm ci --omit=dev --ignore-scripts'))
   assert.ok(installsParser(workflow.jobs.plan) && installsParser(compile))
   assert.ok(!installsParser(signing))
   assert.doesNotMatch(JSON.stringify(compile), /secrets\.|id-token|AZURE_/)
+  assert.equal(signing.environment, undefined)
   assert.equal(signing.permissions['id-token'], 'write')
   assert.ok(signing.needs.includes('compile'))
   assert.ok(signing.steps.some(s => s.uses === 'azure/login@v3'))
@@ -45,7 +49,10 @@ test('workflow isolates compilation and verifies signing before checksums', () =
   assert.equal(step.with['file-digest'], 'SHA256')
   assert.equal(step.with['timestamp-digest'], 'SHA256')
   assert.equal(step.with['timestamp-rfc3161'], 'http://timestamp.acs.microsoft.com')
-  assert.match(workflowFile, /secrets\.AZURE_SIGNER_NAME \|\| secrets\.REPOSITORY_SIGNER_NAME/)
+  assert.match(workflowFile, /secrets\.AZURE_SIGNER_NAME/)
+  assert.doesNotMatch(workflowFile, /REPOSITORY_SIGNER_NAME|environment:|blasto-.*-signing/)
+  assert.match(workflowFile, /vars\.APPLE_API_KEY_ID/)
+  assert.match(workflowFile, /vars\.APPLE_TEAM_ID/)
   assert.match(workflowFile, /verify-windows\.ps1/)
   assert.match(workflowFile, /sign-mac\.sh/)
   assert.match(workflowFile, /sign-linux\.js/)
@@ -57,7 +64,11 @@ test('workflow isolates compilation and verifies signing before checksums', () =
   }
   assert.ok(signing.steps.some(s => s.run === 'node scripts/sign-linux.js --sums output'))
   assert.doesNotMatch(workflowFile, /--optional|MAC_CERTIFICATE|APPLE_ID|config\.outputs\.enabled/)
-  assert.match(fs.readFileSync('scripts/verify-windows.ps1', 'utf8'), /TimeStamperCertificate[\s\S]*-cne \$env:AZURE_SIGNER_NAME/)
+  const verify = fs.readFileSync('scripts/verify-windows.ps1', 'utf8')
+  assert.match(verify, /Status -ne 'Valid'/)
+  assert.match(verify, /TimeStamperCertificate/)
+  assert.match(verify, /publisher of \$file is empty/)
+  assert.match(verify, /-cne \$env:AZURE_SIGNER_NAME/)
 })
 
 test('desktop and runner accept only the preview entry point, including nested TOML declarations', t => {

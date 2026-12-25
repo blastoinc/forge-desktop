@@ -28,7 +28,7 @@ on:
       sign:
         description: Request Blasto Inc. signing. Missing credentials fail the job.
         type: boolean
-        default: false
+        default: true
       request_id:
         description: Optional desktop run correlation ID
         type: string
@@ -96,8 +96,6 @@ jobs:
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
-    # The validated matrix maps OS to blasto-windows-signing, blasto-mac-signing or blasto-linux-signing.
-    environment: ${{ matrix.environment }}
     permissions:
       contents: read
       id-token: write
@@ -125,12 +123,13 @@ jobs:
           AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
           AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
           AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-          AZURE_SIGNER_NAME: ${{ secrets.AZURE_SIGNER_NAME || secrets.REPOSITORY_SIGNER_NAME }}
+          AZURE_SIGNER_NAME: ${{ secrets.AZURE_SIGNER_NAME }}
           MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
           MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
           APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
-          APPLE_API_KEY_ID: ${{ vars.APPLE_API_KEY_ID || secrets.APPLE_API_KEY_ID }}
-          APPLE_API_ISSUER_ID: ${{ vars.APPLE_API_ISSUER_ID || secrets.APPLE_API_ISSUER_ID }}
+          APPLE_API_KEY_ID: ${{ vars.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ vars.APPLE_API_ISSUER_ID }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
           LINUX_GPG_PRIVATE_KEY: ${{ secrets.LINUX_GPG_PRIVATE_KEY }}
           LINUX_GPG_PASSPHRASE: ${{ secrets.LINUX_GPG_PASSPHRASE }}
           LINUX_GPG_FINGERPRINT: ${{ secrets.LINUX_GPG_FINGERPRINT || vars.LINUX_GPG_FINGERPRINT }}
@@ -163,7 +162,7 @@ jobs:
         if: runner.os == 'Windows' && inputs.sign
         shell: pwsh
         env:
-          AZURE_SIGNER_NAME: ${{ secrets.AZURE_SIGNER_NAME || secrets.REPOSITORY_SIGNER_NAME }}
+          AZURE_SIGNER_NAME: ${{ secrets.AZURE_SIGNER_NAME }}
           BINARY: ${{ steps.stage.outputs.file }}
         run: ./scripts/verify-windows.ps1 -Path $env:BINARY
       - name: Sign, verify and notarize with Developer ID

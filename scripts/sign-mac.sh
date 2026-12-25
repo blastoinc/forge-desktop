@@ -15,8 +15,9 @@ test -n "$identity"
 chmod +x "$file"
 codesign --keychain "$keychain" --sign "$identity" --force --options runtime --timestamp "$file"
 codesign --verify --strict "$file"
-details=$(codesign --display --verbose=2 "$file" 2>&1)
+details=$(codesign --display --verbose=4 "$file" 2>&1)
 grep -Fq 'Authority=Developer ID Application: Blasto Inc' <<< "$details"
+grep -Fq "TeamIdentifier=$APPLE_TEAM_ID" <<< "$details"
 grep -Eq 'flags=.*runtime' <<< "$details"
 printf '%s\n' "$APPLE_API_KEY_P8" > "$work/key.p8"
 ditto -c -k --keepParent "$file" "$work/notarize.zip"

@@ -6,6 +6,7 @@ const path = require('node:path')
 const { execFileSync } = require('node:child_process')
 const { parse } = require('yaml')
 const { CREDENTIALS, requireCredentials, signedConfig } = require('../scripts/signing')
+const { pinWindowsPublisher } = require('../scripts/pin-windows-publisher')
 const { PUBLIC_KEY, afterAllArtifactBuild, signChecksums, signFiles, signPackages } = require('../scripts/sign-linux')
 const { scripts } = require('../package.json')
 const read = file => fs.readFileSync(file, 'utf8')
@@ -28,12 +29,16 @@ test('signed builds require a signature on every platform', () => {
   assert.equal(signedConfig('darwin', complete('darwin')).mac.forceCodeSigning, true)
   assert.equal(signedConfig('darwin', complete('darwin')).mac.notarize, true)
   assert.equal(signedConfig('darwin', complete('darwin')).mac.hardenedRuntime, true)
+  assert.equal(signedConfig('darwin', complete('darwin')).dmg.sign, true)
+  assert.doesNotMatch(read('electron-builder.yml'), /dmg:/)
   assert.equal(signedConfig('linux', complete('linux')).afterAllArtifactBuild, './scripts/sign-linux.js')
   const env = { ...complete('win32'), AZURE_SIGNER_NAME: 'Example Publisher' }
   const { win } = signedConfig('win32', env)
   assert.equal(win.forceCodeSigning, true)
   assert.equal(win.signtoolOptions.sign, './scripts/sign-windows.js')
   assert.equal(win.signtoolOptions.publisherName, 'Example Publisher')
+  const unnamed = signedConfig('win32', complete('win32')).win
+  assert.equal(unnamed.signtoolOptions.publisherName, undefined)
   const app = signedConfig('win32', { ...env, WINDOWS_SIGNING_STAGE: 'app' }).win
   assert.equal(app.forceCodeSigning, false)
   assert.equal(app.signtoolOptions.sign, undefined)
@@ -43,27 +48,37 @@ test('signed builds require a signature on every platform', () => {
   }
 })
 
-test('packages are unsigned by default and no build script publishes', () => {
+test('release signing is the default and no build script publishes', () => {
   assert.equal(scripts.build, 'npm run bundle && electron-builder --publish never')
   assert.equal(scripts['build:signed'], 'npm run bundle && electron-builder --config electron-builder.signed.js --publish never')
   assert.doesNotMatch(read('electron-builder.yml'), /forceCodeSigning|signtoolOptions|azureSignOptions/)
   const source = read('.github/workflows/release.yml')
   const workflow = parse(source)
   assert.equal(workflow.on.workflow_dispatch.inputs.sign.type, 'boolean')
-  assert.equal(workflow.on.workflow_dispatch.inputs.sign.default, false)
+  assert.equal(workflow.on.workflow_dispatch.inputs.sign.default, true)
+  assert.deepEqual(workflow.on.push.tags, ['v*'])
   const { steps } = workflow.jobs.package
-  assert.equal(steps.find(step => step.run === 'npm run build').if, '${{ !inputs.sign }}')
-  assert.equal(steps.find(step => step.name === 'Require signing credentials').if, 'inputs.sign')
+  assert.equal(steps.find(step => step.run === 'npm run build').if, "env.SIGN_RELEASE != 'true'")
+  assert.equal(steps.find(step => step.name === 'Require signing credentials').if, "env.SIGN_RELEASE == 'true'")
+  assert.equal(workflow.jobs.package.env.SIGN_RELEASE, "${{ (github.event_name == 'push' || inputs.sign) && 'true' || 'false' }}")
   assert.equal(workflow.jobs.draft, undefined)
-  assert.doesNotMatch(source, /WIN_CERTIFICATE|WIN_PASSWORD|MAC_CERTIFICATE|APPLE_ID|--optional|enabled=/)
+  assert.doesNotMatch(source, /WIN_CERTIFICATE|WIN_PASSWORD|MAC_CERTIFICATE|APPLE_ID|--optional|enabled=|environment:|blasto-.*-signing|REPOSITORY_SIGNER_NAME/)
   assert.match(source, /Authority=Developer ID Application: Blasto Inc/)
+  assert.match(source, /TeamIdentifier=\$APPLE_TEAM_ID/)
   assert.match(source, /notarytool submit "\$image"/)
-  assert.match(read('scripts/sign-mac.sh'), /Authority=Developer ID Application: Blasto Inc/)
+  assert.match(source, /codesign --verify --deep --strict/)
+  assert.match(source, /codesign --verify --strict --verbose=2 "\$image"/)
+  assert.match(source, /stapler validate/)
+  assert.match(source, /spctl --assess/)
+  assert.match(source, /pin-windows-publisher\.js dist\/win-unpacked/)
+  const macSign = read('scripts/sign-mac.sh')
+  assert.match(macSign, /Authority=Developer ID Application: Blasto Inc/)
+  assert.match(macSign, /TeamIdentifier=\$APPLE_TEAM_ID/)
 })
 
 test('the workflow and setup guide cover every signing setting', () => {
   const workflows = [read('.github/workflows/release.yml'), read('.github/workflows/build-generated-app.yml')]
-  const guide = read('docs/SIGNING.md')
+  const guide = read('docs/CODE_SIGNING.md')
   for (const settings of Object.values(CREDENTIALS)) {
     for (const [name, setting] of Object.entries(settings)) {
       const [kind, key] = setting.split(' ')
@@ -74,10 +89,33 @@ test('the workflow and setup guide cover every signing setting', () => {
       assert.ok(guide.includes('`' + key + '`'), key)
     }
   }
-  for (const name of ['MAC_CERTIFICATE', 'MAC_PASSWORD', 'APPLE_APP_SPECIFIC_PASSWORD', 'Blasto-Quick-Desktop-signing-key.asc']) {
+  for (const workflow of workflows) {
+    assert.match(workflow, /AZURE_SIGNER_NAME: .*secrets\.AZURE_SIGNER_NAME\b/)
+    assert.doesNotMatch(workflow, /secrets\.APPLE_API_KEY_ID|secrets\.APPLE_API_ISSUER_ID|vars\.MACOS_|vars\.APPLE_API_KEY_P8|secrets\.AZURE_CLIENT_ID|vars\.AZURE_SIGNER_NAME/)
+    assert.doesNotMatch(workflow, /environment:|blasto-.*-signing|REPOSITORY_SIGNER_NAME/)
+  }
+  assert.ok(guide.includes('`AZURE_SIGNER_NAME`'))
+  for (const name of ['MAC_CERTIFICATE', 'MAC_PASSWORD', 'APPLE_APP_SPECIFIC_PASSWORD', 'Blasto-Quick-Desktop-signing-key.asc', 'REPOSITORY_SIGNER_NAME']) {
     assert.doesNotMatch(guide, new RegExp(name))
     for (const workflow of workflows) assert.doesNotMatch(workflow, new RegExp(name))
   }
+})
+
+test('Windows prepackaged update metadata keeps the verified publisher', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'quick-win-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  fs.mkdirSync(path.join(dir, 'resources'))
+  const file = path.join(dir, 'resources', 'app-update.yml')
+  fs.writeFileSync(file, 'provider: github\nowner: blastoinc\nrepo: app-quick-desktop\n')
+  pinWindowsPublisher(dir, 'Blasto Inc')
+  assert.match(fs.readFileSync(file, 'utf8'), /publisherName:\n  - "Blasto Inc"/)
+  pinWindowsPublisher(dir, 'Blasto Inc')
+  assert.equal(fs.readFileSync(file, 'utf8').match(/publisherName:/g).length, 1)
+  fs.writeFileSync(file, 'provider: github\npublisherName: Old Name\n')
+  pinWindowsPublisher(dir, 'Blasto Inc')
+  assert.match(fs.readFileSync(file, 'utf8'), /publisherName:\n  - "Blasto Inc"/)
+  assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /Old Name/)
+  assert.throws(() => pinWindowsPublisher(dir, '  '), /AZURE_SIGNER_NAME is missing/)
 })
 
 test('requested signing fails closed when credentials are missing', t => {

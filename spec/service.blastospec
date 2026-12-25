@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "app-quick-desktop",
   "repo": "blastoinc/app-quick-desktop",
-  "revision": 3,
+  "revision": 4,
   "purpose": "Generate, preview and refine small Blasto command-line tools and local desktop apps with Core. Build on GitHub Actions and save a verified executable for each requested platform.",
   "runtime": ["electron", "node", "github-actions"],
   "compatibility": {
@@ -21,7 +21,7 @@
     { "id": "routing", "severity": "must", "rule": "Submit kind code with work_type chat for a JSON response without a repository checkout. Read validated worker messages when a terminal result contains only status or metadata. After append, wait for a new answer, a changed project or an intervening active state." },
     { "id": "sources", "severity": "must", "rule": "Require blasto.toml and src/main.blasto. Validate files and parse TOML before dispatch and on the runner. The preview and all implicit or explicit entry points must use src/main.blasto. Only accept additional .blasto modules on safe relative paths, up to 64 files and 45000 bytes of canonical JSON." },
     { "id": "build", "severity": "must", "rule": "Build cli or desktop with blasto build --release using the official SHA256SUMS-verified compiler, default 0.7.0. Select x86_64-pc-windows-msvc, aarch64-apple-darwin or x86_64-unknown-linux-gnu." },
-    { "id": "signing", "severity": "must", "rule": "Compile without signing credentials. Only mark a build signed by Blasto Inc. after the platform verification passes. Signing disabled produces an explicitly unsigned artifact. If signing is requested and credentials are missing, fail closed with a clear error instead of shipping unsigned artifacts." },
+    { "id": "signing", "severity": "must", "rule": "Compile without signing credentials. Only mark a build signed by Blasto Inc. after the platform verification passes. Signing disabled produces an explicitly unsigned artifact. Release signing is the default, and v* tags always sign. Use repository secrets and variables, not GitHub Actions environments. Windows signing uses Azure Artifact Signing with vars AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID, AZURE_SIGNING_ENDPOINT, AZURE_SIGNING_ACCOUNT and AZURE_CERTIFICATE_PROFILE. Optional secret AZURE_SIGNER_NAME, when set, must match the publisher exactly. Pin the verified Windows publisher into resources/app-update.yml before the prepackaged installer build. macOS signing uses secrets MACOS_CERTIFICATE_P12, MACOS_CERTIFICATE_PASSWORD and APPLE_API_KEY_P8, plus vars APPLE_API_KEY_ID, APPLE_API_ISSUER_ID and APPLE_TEAM_ID. Sign the DMG before notarization and verify it with codesign. If signing is requested and credentials are missing, fail closed with a clear error naming the missing secret or variable instead of shipping unsigned artifacts." },
     { "id": "integrity", "severity": "must", "rule": "Bind each build-manifest.json to its target, filename, app_type and blasto_version. Completed artifacts stay available for download after polling stops. Check size and SHA-256 before publishing the download. Never launch a generated binary." },
     { "id": "packaging", "severity": "must", "rule": "Ship only compiled dist-app files, runtime icon, package metadata and license. Check ASAR contents, disable downgrades and require explicit consent before installing updates." }
   ],

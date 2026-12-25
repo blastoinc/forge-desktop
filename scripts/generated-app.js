@@ -7,7 +7,6 @@ const {
   validateOptions, decodePayload, filename
 } = require('../src/shared/project')
 
-const environments = { win32: 'blasto-windows-signing', darwin: 'blasto-mac-signing', linux: 'blasto-linux-signing' }
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 
 function payloadFiles(inputs) {
@@ -18,10 +17,10 @@ function payloadFiles(inputs) {
 }
 
 function buildOptions(inputs) {
-  if (!['true', 'false'].includes(String(inputs.sign ?? false))) throw new Error('Invalid signing preference')
+  if (!['true', 'false'].includes(String(inputs.sign ?? true))) throw new Error('Invalid signing preference')
   return validateOptions({
     name: inputs.project_name, type: inputs.app_type, version: inputs.blasto_version || VERSION,
-    targets: inputs.targets.split(',').map(t => t.trim()), sign: String(inputs.sign) === 'true'
+    targets: inputs.targets.split(',').map(t => t.trim()), sign: String(inputs.sign ?? true) === 'true'
   })
 }
 
@@ -30,7 +29,7 @@ function plan(inputs) {
   const options = buildOptions(inputs)
   const include = options.targets.map(target => {
     const { runner, platform } = TARGETS[target]
-    return { target, runner, platform, environment: options.sign ? environments[platform] : 'unsigned' }
+    return { target, runner, platform }
   })
   return { options, include }
 }
