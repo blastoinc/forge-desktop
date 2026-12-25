@@ -79,16 +79,24 @@ jobs:
       - name: Verify Developer ID signatures and notarization
         if: inputs.sign && runner.os == 'macOS'
         shell: bash
+        env: *signing
         run: |
+          key="$RUNNER_TEMP/apple-api-key.p8"
+          if [[ ! -f "$key" ]]; then
+            printf '%s\n' "$APPLE_API_KEY_P8" > "$key"
+          fi
           for app in dist/mac*/*.app; do
             codesign --verify --deep --strict --verbose=2 "$app"
             details=$(codesign --display --verbose=4 "$app" 2>&1)
-            grep -Fq 'Authority=Developer ID Application: ' <<< "$details"
+            grep -Fq 'Authority=Developer ID Application: Blasto Inc' <<< "$details"
             grep -Eq 'flags=.*runtime' <<< "$details"
             xcrun stapler validate "$app"
             spctl --assess --type execute --verbose "$app"
           done
           for image in dist/*.dmg; do
+            xcrun notarytool submit "$image" --key "$key" --key-id "$APPLE_API_KEY_ID" \
+              --issuer "$APPLE_API_ISSUER_ID" --wait
+            xcrun stapler staple "$image"
             xcrun stapler validate "$image"
           done
 

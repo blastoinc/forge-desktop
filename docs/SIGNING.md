@@ -35,7 +35,7 @@ Use the `blasto-mac-signing` environment with the following settings.
 | Variable | `APPLE_API_KEY_ID` | API key ID |
 | Variable | `APPLE_API_ISSUER_ID` | API issuer ID |
 
-The workflow maps the certificate and password to `CSC_LINK` and `CSC_KEY_PASSWORD` for electron-builder. Generated binaries use a temporary keychain, hardened runtime, a timestamp and Developer ID verification. The signing script submits a ZIP with `notarytool` and the API key, then requires acceptance. Quick Desktop packages use electron-builder notarization, hardened runtime and staple validation.
+The workflow maps the certificate and password to `CSC_LINK` and `CSC_KEY_PASSWORD` for electron-builder. Generated binaries use a temporary keychain, hardened runtime, a timestamp and a Blasto Inc. Developer ID check. The signing script submits a ZIP with `notarytool` and the API key, then requires acceptance. Quick Desktop packages use electron-builder notarization and hardened runtime, then notarize and staple each DMG before staple validation.
 
 ## Linux x64
 

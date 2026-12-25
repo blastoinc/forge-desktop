@@ -56,6 +56,9 @@ test('packages are unsigned by default and no build script publishes', () => {
   assert.equal(steps.find(step => step.name === 'Require signing credentials').if, 'inputs.sign')
   assert.equal(workflow.jobs.draft, undefined)
   assert.doesNotMatch(source, /WIN_CERTIFICATE|WIN_PASSWORD|MAC_CERTIFICATE|APPLE_ID|--optional|enabled=/)
+  assert.match(source, /Authority=Developer ID Application: Blasto Inc/)
+  assert.match(source, /notarytool submit "\$image"/)
+  assert.match(read('scripts/sign-mac.sh'), /Authority=Developer ID Application: Blasto Inc/)
 })
 
 test('the workflow and setup guide cover every signing setting', () => {
