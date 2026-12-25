@@ -5,7 +5,8 @@ const CREDENTIALS = {
     MACOS_CERTIFICATE_PASSWORD: 'secret MACOS_CERTIFICATE_PASSWORD',
     APPLE_API_KEY_P8: 'secret APPLE_API_KEY_P8',
     APPLE_API_KEY_ID: 'variable APPLE_API_KEY_ID',
-    APPLE_API_ISSUER_ID: 'variable APPLE_API_ISSUER_ID'
+    APPLE_API_ISSUER_ID: 'variable APPLE_API_ISSUER_ID',
+    APPLE_TEAM_ID: 'variable APPLE_TEAM_ID'
   },
   linux: {
     LINUX_GPG_PRIVATE_KEY: 'secret LINUX_GPG_PRIVATE_KEY',
@@ -18,8 +19,7 @@ const CREDENTIALS = {
     AZURE_CERTIFICATE_PROFILE: 'variable AZURE_CERTIFICATE_PROFILE',
     AZURE_CLIENT_ID: 'variable AZURE_CLIENT_ID',
     AZURE_TENANT_ID: 'variable AZURE_TENANT_ID',
-    AZURE_SUBSCRIPTION_ID: 'variable AZURE_SUBSCRIPTION_ID',
-    AZURE_SIGNER_NAME: 'secret AZURE_SIGNER_NAME'
+    AZURE_SUBSCRIPTION_ID: 'variable AZURE_SUBSCRIPTION_ID'
   }
 }
 
@@ -28,7 +28,7 @@ function requireCredentials(platform = process.platform, env = process.env) {
   if (!settings) throw new Error(`Signing is not supported on ${platform}.`)
   const missing = Object.keys(settings).filter(name => !env[name]?.trim())
   if (missing.length) {
-    throw new Error(`Signing is on, but these are missing: ${missing.map(name => settings[name]).join(', ')}. See docs/SIGNING.md.`)
+    throw new Error(`Signing is on, but these are missing: ${missing.map(name => settings[name]).join(', ')}. See docs/CODE_SIGNING.md.`)
   }
 }
 
@@ -42,11 +42,12 @@ function signedConfig(platform = process.platform, env = process.env) {
   if (platform === 'win32') {
     // The workflow builds the app first, signs it with the Azure action, then builds the installer around it.
     const appOnly = env.WINDOWS_SIGNING_STAGE === 'app'
+    const publisherName = env.AZURE_SIGNER_NAME?.trim()
     config.win = {
       forceCodeSigning: !appOnly,
       signtoolOptions: {
         // Written to app-update.yml so installed apps reject updates from another publisher.
-        publisherName: env.AZURE_SIGNER_NAME,
+        ...(publisherName ? { publisherName } : {}),
         signingHashAlgorithms: ['sha256'],
         ...(!appOnly && { sign: './scripts/sign-windows.js' })
       }

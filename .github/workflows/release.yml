@@ -5,29 +5,30 @@ on:
       sign:
         description: Sign installers. Missing credentials fail the job.
         type: boolean
-        default: false
+        default: true
+  push:
+    tags:
+      - 'v*'
 
 permissions:
   contents: read
 
 jobs:
   package:
-    if: ${{ !inputs.sign || github.ref == 'refs/heads/main' }}
+    if: ${{ github.event_name == 'push' || !inputs.sign || github.ref == 'refs/heads/main' }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: windows-latest
-            environment: blasto-windows-signing
           - os: macos-latest
-            environment: blasto-mac-signing
           - os: ubuntu-latest
-            environment: blasto-linux-signing
     runs-on: ${{ matrix.os }}
-    environment: ${{ inputs.sign && matrix.environment || 'unsigned' }}
     permissions:
       contents: read
       id-token: write
+    env:
+      SIGN_RELEASE: ${{ (github.event_name == 'push' || inputs.sign) && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -36,13 +37,14 @@ jobs:
         with:
           node-version: 22
       - name: Require signing credentials
-        if: inputs.sign
+        if: env.SIGN_RELEASE == 'true'
         env: &signing
           MACOS_CERTIFICATE_P12: ${{ runner.os == 'macOS' && secrets.MACOS_CERTIFICATE_P12 || '' }}
           MACOS_CERTIFICATE_PASSWORD: ${{ runner.os == 'macOS' && secrets.MACOS_CERTIFICATE_PASSWORD || '' }}
           APPLE_API_KEY_P8: ${{ runner.os == 'macOS' && secrets.APPLE_API_KEY_P8 || '' }}
-          APPLE_API_KEY_ID: ${{ runner.os == 'macOS' && (vars.APPLE_API_KEY_ID || secrets.APPLE_API_KEY_ID) || '' }}
-          APPLE_API_ISSUER_ID: ${{ runner.os == 'macOS' && (vars.APPLE_API_ISSUER_ID || secrets.APPLE_API_ISSUER_ID) || '' }}
+          APPLE_API_KEY_ID: ${{ runner.os == 'macOS' && vars.APPLE_API_KEY_ID || '' }}
+          APPLE_API_ISSUER_ID: ${{ runner.os == 'macOS' && vars.APPLE_API_ISSUER_ID || '' }}
+          APPLE_TEAM_ID: ${{ runner.os == 'macOS' && vars.APPLE_TEAM_ID || '' }}
           LINUX_GPG_PRIVATE_KEY: ${{ runner.os == 'Linux' && secrets.LINUX_GPG_PRIVATE_KEY || '' }}
           LINUX_GPG_PASSPHRASE: ${{ runner.os == 'Linux' && secrets.LINUX_GPG_PASSPHRASE || '' }}
           LINUX_GPG_FINGERPRINT: ${{ secrets.LINUX_GPG_FINGERPRINT || vars.LINUX_GPG_FINGERPRINT }}
@@ -52,18 +54,18 @@ jobs:
           AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
           AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
           AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-          AZURE_SIGNER_NAME: ${{ secrets.AZURE_SIGNER_NAME || secrets.REPOSITORY_SIGNER_NAME }}
+          AZURE_SIGNER_NAME: ${{ secrets.AZURE_SIGNER_NAME }}
         run: node scripts/signing.js
       - run: npm install --no-audit --no-fund
       - run: npm run lint:syntax
       - run: npm test
 
       - name: Build unsigned packages
-        if: ${{ !inputs.sign }}
+        if: env.SIGN_RELEASE != 'true'
         run: npm run build
 
       - name: Build signed packages
-        if: inputs.sign && runner.os != 'Windows'
+        if: env.SIGN_RELEASE == 'true' && runner.os != 'Windows'
         shell: bash
         env: *signing
         run: |
@@ -73,11 +75,13 @@ jobs:
             export CSC_LINK="$MACOS_CERTIFICATE_P12"
             export CSC_KEY_PASSWORD="$MACOS_CERTIFICATE_PASSWORD"
             export APPLE_API_KEY="$key"
+            export APPLE_API_KEY_ID="$APPLE_API_KEY_ID"
             export APPLE_API_ISSUER="$APPLE_API_ISSUER_ID"
+            export APPLE_TEAM_ID="$APPLE_TEAM_ID"
           fi
           npm run build:signed
       - name: Verify Developer ID signatures and notarization
-        if: inputs.sign && runner.os == 'macOS'
+        if: env.SIGN_RELEASE == 'true' && runner.os == 'macOS'
         shell: bash
         env: *signing
         run: |
@@ -89,6 +93,7 @@ jobs:
             codesign --verify --deep --strict --verbose=2 "$app"
             details=$(codesign --display --verbose=4 "$app" 2>&1)
             grep -Fq 'Authority=Developer ID Application: Blasto Inc' <<< "$details"
+            grep -Fq "TeamIdentifier=$APPLE_TEAM_ID" <<< "$details"
             grep -Eq 'flags=.*runtime' <<< "$details"
             xcrun stapler validate "$app"
             spctl --assess --type execute --verbose "$app"
@@ -98,15 +103,16 @@ jobs:
               --issuer "$APPLE_API_ISSUER_ID" --wait
             xcrun stapler staple "$image"
             xcrun stapler validate "$image"
+            spctl --assess --type open --context context:primary-signature --verbose "$image"
           done
 
       - name: Build the Windows app before signing
-        if: inputs.sign && runner.os == 'Windows'
+        if: env.SIGN_RELEASE == 'true' && runner.os == 'Windows'
         shell: bash
         env: *signing
         run: WINDOWS_SIGNING_STAGE=app npm run build:signed
       - name: Log in to Azure
-        if: inputs.sign && runner.os == 'Windows'
+        if: env.SIGN_RELEASE == 'true' && runner.os == 'Windows'
         uses: azure/login@v3
         env:
           AZURE_CORE_OUTPUT: none
@@ -115,7 +121,7 @@ jobs:
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       - name: Sign the Windows app
-        if: inputs.sign && runner.os == 'Windows'
+        if: env.SIGN_RELEASE == 'true' && runner.os == 'Windows'
         uses: azure/artifact-signing-action@v2
         with:
           endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
@@ -129,10 +135,28 @@ jobs:
           timestamp-digest: SHA256
           exclude-environment-credential: true
           exclude-azure-cli-credential: false
-      - name: Build and sign the Windows installer
-        if: inputs.sign && runner.os == 'Windows'
+      - name: Verify signed Windows app files
+        if: env.SIGN_RELEASE == 'true' && runner.os == 'Windows'
         shell: pwsh
         env: *signing
+        run: |
+          $files = @(Get-ChildItem dist/win-unpacked -Filter *.exe -Recurse | ForEach-Object FullName)
+          if (-not $files.Count) { throw 'No Windows app executables were found to verify.' }
+          ./scripts/verify-windows.ps1 -Path $files
+          $publisher = (Get-AuthenticodeSignature -LiteralPath $files[0]).SignerCertificate.GetNameInfo(
+            [System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
+          if ([string]::IsNullOrWhiteSpace($publisher)) { throw 'The signed Windows publisher is empty.' }
+          "AZURE_SIGNER_NAME=$publisher" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Build and sign the Windows installer
+        if: env.SIGN_RELEASE == 'true' && runner.os == 'Windows'
+        shell: pwsh
+        env:
+          AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          AZURE_CERTIFICATE_PROFILE: ${{ vars.AZURE_CERTIFICATE_PROFILE }}
+          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
         run: |
           Remove-Item dist/*.exe, dist/*.blockmap, dist/latest*.yml
           npm run build:signed -- --win --prepackaged dist/win-unpacked
