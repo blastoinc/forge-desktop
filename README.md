@@ -1,1 +1,57 @@
-# app-quick
+# Blasto Quick Desktop
+
+Describe a CLI tool or small local desktop app, generate a Blasto project with Blasto Core, review its files and refine it before building. GitHub Actions builds Windows x64, Apple silicon and Linux x64 executables. Quick Desktop checks the downloaded bytes against the build manifest before saving them to Downloads. It never runs downloaded programs.
+
+## Run locally
+
+Use Node.js 22.12 or later and npm.
+
+```sh
+npm install --no-audit --no-fund
+npm start
+```
+
+1. Open Settings to choose a Core HTTPS origin and public SSO client. The defaults are `https://core.blasto.dev` and `quick-desktop`. Register the public client with Core for S256 authorization code flow, refresh grants and `http://127.0.0.1:*/auth/callback`. Use the registered ID in Settings if it differs.
+2. Sign in through your browser. Core must grant access to task submission and job status. The model list uses `GET /api/ai/models` when available. Auto leaves model selection to Core. Quick Desktop submits a code task with chat routing to keep the answer out of the default repository.
+3. Choose the app type and platforms, then generate. For desktop apps, the prompt requests a local Blasto executable that opens an embedded offline interface in the default browser. Review the code and request changes before building. Files stay in memory in Quick Desktop. Core receives your prompt and any refinement context.
+4. In Settings, choose a trusted GitHub repository containing `.github/workflows/build-generated-app.yml` on `main`. The default is `blastoinc/app-quick-desktop`. Supply a fine-grained GitHub token scoped to that repository with Actions read and write access. OS encryption protects saved credentials. If secure storage is unavailable, credentials remain in memory only.
+5. Build sends the displayed project to GitHub Actions. Base64 does not protect the contents. Keep secrets out of prompts, source files and workflow inputs. The signing badge reports the configured workflow's verification result. Select Download to verify size and SHA-256 and reveal the saved program. Stopping local polling leaves remote jobs running.
+
+## Build runner
+
+The workflow accepts `project_payload` or `project_ref`, exactly one. A ref is a branch, tag or commit in the workflow repository containing a project at its root. Only `blasto.toml` and `.blasto` files are copied to a fresh build directory. The desktop sends a UTF-8 JSON object encoded in standard base64.
+
+```json
+{
+  "files": [
+    { "path": "blasto.toml", "content": "[package]\nname = \"hello\"\nversion = \"0.1.0\"\nentry = \"src/main.blasto\"" },
+    { "path": "src/main.blasto", "content": "function main(): void { console.log(\"Hello!\"); }" }
+  ]
+}
+```
+
+Include `project_name` (lowercase slug), `app_type` (`cli` or `desktop`), comma-separated `targets`, `blasto_version` (default `0.7.0`) and `sign` (boolean). The optional `request_id` distinguishes concurrent desktop runs. Canonical project JSON is limited to 45,000 UTF-8 bytes and 64 files. Paths are relative and unique across case-insensitive filesystems. `src/main.blasto` is the entry point.
+
+| Target | Runner | Compiler archive suffix |
+| --- | --- | --- |
+| `x86_64-pc-windows-msvc` | Windows x64 | `win32-x64.zip` |
+| `aarch64-apple-darwin` | macOS arm64 | `darwin-arm64.tar.gz` |
+| `x86_64-unknown-linux-gnu` | Ubuntu x64 | `linux-x64.tar.gz` |
+
+The workflow verifies the official [Blasto compiler release](https://github.com/blastoinc/blasto/releases) archive against `SHA256SUMS`, then runs `blasto build --release` on the native runner. Native modules in 0.7.0 require omitting `--target`. Final artifacts are `binary-<target>` and `manifest-<target>`. The full binary archive includes `build-manifest.json`, `SHA256SUMS` and any detached signatures. The separate manifest lets the app show build status without downloading all binaries.
+
+## Verification and packaging
+
+```sh
+npm install --no-audit --no-fund
+npm run lint:syntax
+npm test
+npm run bundle
+node scripts/verify-compiled.js --dir dist-app
+python3 scripts/blastospec_coverage.py
+npm run lint:workflows
+```
+
+The Linux signing test uses GnuPG and an ephemeral test key. `npm run icons` regenerates the vector and PNG icons. `npm run build` packages the current platform without publishing. The manual Quick Desktop packaging workflow verifies the compiled directory and each customer ASAR with `node scripts/verify-compiled.js --dir dist-app --asar dist`. The app checks for updates from Settings and asks before installing.
+
+See [signing setup](docs/SIGNING.md), [BlastoSpec enforcement](docs/blastospec-enforcement.md) and the [service contract](spec/service.blastospec).

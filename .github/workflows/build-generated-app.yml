@@ -1,0 +1,189 @@
+name: Build generated app
+run-name: Quick ${{ inputs.request_id || github.run_id }}
+on:
+  workflow_dispatch:
+    inputs:
+      project_payload:
+        description: Base64 JSON containing a files array. Supply this or project_ref.
+        type: string
+      project_ref:
+        description: Branch, tag or commit with a Blasto project at its root
+        type: string
+      project_name:
+        description: Lowercase project slug
+        required: true
+        type: string
+      app_type:
+        type: choice
+        required: true
+        options: [cli, desktop]
+      targets:
+        description: Comma-separated target triples
+        type: string
+        required: true
+        default: x86_64-pc-windows-msvc,aarch64-apple-darwin,x86_64-unknown-linux-gnu
+      blasto_version:
+        type: string
+        default: "0.7.0"
+      sign:
+        description: Request Blasto Inc. signing when configured on main
+        type: boolean
+        default: false
+      request_id:
+        description: Optional desktop run correlation ID
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - id: plan
+        run: node scripts/generated-app.js plan
+
+  compile:
+    name: Compile ${{ matrix.target }}
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        if: inputs.project_ref != ''
+        with:
+          ref: ${{ inputs.project_ref }}
+          path: source
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify compiler against SHA256SUMS and run blasto build --release
+        env:
+          TARGET: ${{ matrix.target }}
+        run: node scripts/generated-app.js compile
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-${{ matrix.target }}
+          path: unsigned/
+          retention-days: 1
+          if-no-files-found: error
+
+  package:
+    name: Package ${{ matrix.target }}
+    needs: [plan, compile]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    # The validated matrix maps OS to blasto-windows-signing, blasto-mac-signing or blasto-linux-signing.
+    environment: ${{ matrix.environment }}
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned-${{ matrix.target }}
+          path: incoming
+      - id: stage
+        run: node scripts/generated-app.js stage
+      - name: Check optional platform credentials
+        id: config
+        if: inputs.sign
+        env: &credentials
+          AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          AZURE_CERTIFICATE_PROFILE: ${{ vars.AZURE_CERTIFICATE_PROFILE }}
+          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          AZURE_SIGNER_NAME: ${{ secrets.AZURE_SIGNER_NAME || secrets.REPOSITORY_SIGNER_NAME }}
+          CSC_LINK: ${{ secrets.MAC_CERTIFICATE }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          LINUX_GPG_PRIVATE_KEY: ${{ secrets.LINUX_GPG_PRIVATE_KEY }}
+          LINUX_GPG_PASSPHRASE: ${{ secrets.LINUX_GPG_PASSPHRASE }}
+          LINUX_GPG_FINGERPRINT: ${{ secrets.LINUX_GPG_FINGERPRINT || vars.LINUX_GPG_FINGERPRINT }}
+        run: node scripts/signing.js --optional
+      - name: Log in to Azure using OIDC
+        if: runner.os == 'Windows' && steps.config.outputs.enabled == 'true'
+        uses: azure/login@v3
+        env:
+          AZURE_CORE_OUTPUT: none
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Sign the Windows executable
+        if: runner.os == 'Windows' && steps.config.outputs.enabled == 'true'
+        uses: azure/artifact-signing-action@v2
+        with:
+          endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_CERTIFICATE_PROFILE }}
+          files-folder: ${{ github.workspace }}\output
+          files-folder-filter: exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          exclude-environment-credential: true
+          exclude-azure-cli-credential: false
+      - name: Verify Authenticode publisher and timestamp
+        id: windows
+        if: runner.os == 'Windows' && steps.config.outputs.enabled == 'true'
+        shell: pwsh
+        env:
+          AZURE_SIGNER_NAME: ${{ secrets.AZURE_SIGNER_NAME || secrets.REPOSITORY_SIGNER_NAME }}
+          BINARY: ${{ steps.stage.outputs.file }}
+        run: ./scripts/verify-windows.ps1 -Path $env:BINARY
+      - name: Sign, verify and notarize with Developer ID
+        if: runner.os == 'macOS' && steps.config.outputs.enabled == 'true'
+        id: mac
+        env: *credentials
+        run: bash scripts/sign-mac.sh "${{ steps.stage.outputs.file }}"
+      - name: Sign and verify a detached OpenPGP signature
+        if: runner.os == 'Linux' && steps.config.outputs.enabled == 'true'
+        id: linux
+        env: *credentials
+        run: node scripts/sign-linux.js "${{ steps.stage.outputs.file }}"
+      - name: Write SHA256SUMS and build-manifest.json
+        env:
+          VERIFIED: ${{ steps.windows.outcome == 'success' && 'success' || steps.mac.outcome == 'success' && 'success' || steps.linux.outcome }}
+        run: node scripts/generated-app.js manifest
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binary-${{ matrix.target }}
+          path: output/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: manifest-${{ matrix.target }}
+          path: output/build-manifest.json
+          if-no-files-found: error

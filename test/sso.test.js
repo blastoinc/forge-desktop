@@ -1,0 +1,112 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const { createHash, randomUUID } = require('node:crypto')
+const { callback, parseAuthCallback } = require('../src/main/auth')
+const { pkce, discoverCore, idClaims, ssoManager } = require('../src/main/sso')
+
+const issuer = 'https://core.example'
+const clientId = 'quick-desktop'
+const metadata = {
+  issuer, authorization_endpoint: issuer + '/authorize', token_endpoint: issuer + '/token',
+  end_session_endpoint: issuer + '/logout', code_challenge_methods_supported: ['S256']
+}
+const claims = { iss: issuer, aud: clientId, sub: 'person', exp: Math.floor(Date.now() / 1000) + 300 }
+const idToken = values => 'e30.' + Buffer.from(JSON.stringify({ ...claims, ...values })).toString('base64url') + '.test'
+
+test('S256 matches RFC 7636 and callbacks reject tokens, duplicates, malformed encoding and fragments', () => {
+  const example = pkce('dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk')
+  assert.equal(example.challenge, 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM')
+  assert.notEqual(pkce().verifier, pkce().verifier)
+  assert.deepEqual(parseAuthCallback(callback + '?code=a&state=b'), { code: 'a', state: 'b' })
+  for (const query of ['?token=x', '?code=a', '?code=a&state=b&state=d', '?code=a&state=b#x',
+    '?code=a&state=b&token=c', '?code=%&state=c', '?code=x&state=b&redirect=url']) {
+    assert.equal(parseAuthCallback(callback + query), null)
+  }
+})
+
+test('OIDC endpoints and ID claims are bound to issuer, audience, nonce and expiry', async () => {
+  for (const patch of [{ issuer: 'http://core.example' }, { authorization_endpoint: issuer + '/unexpected' },
+    { token_endpoint: 'https://other.example/token' }, { code_challenge_methods_supported: ['plain'] }]) {
+    await assert.rejects(discoverCore(issuer, async () => ({ status: 200, data: { ...metadata, ...patch } })))
+  }
+  const core = await discoverCore(issuer, async () => ({
+    status: 200, data: { ...metadata, end_session_endpoint: 'https://other.example/logout' }
+  }))
+  assert.equal(core.logoutUrl, null)
+  const grant = { issuer, clientId, nonce: randomUUID(), sub: 'person' }
+  for (const patch of [{ iss: 'other' }, { sub: 'someone' }, { exp: 0 }, { nonce: 'other' }, { aud: 'other' }, { azp: 'other' }]) {
+    assert.throws(() => idClaims(idToken({ nonce: grant.nonce, ...patch }), grant))
+  }
+})
+
+test('real loopback SSO validates state, redeems a code once, shares refresh, and ends Core session', async t => {
+  let params, stored, exchanges = 0, loggedOut = false, resolve
+  const finished = new Promise(done => { resolve = done })
+  const sso = ssoManager({
+    settings: () => ({ core: issuer, clientId }), language: () => 'es', done: resolve,
+    open: url => { params = new URL(url).searchParams },
+    vault: { read: () => null, save: value => { stored = value } },
+    request: async (url, fields) => {
+      if (url === issuer + '/.well-known/openid-configuration') return { status: 200, data: metadata }
+      if (url === issuer + '/logout') {
+        loggedOut = !!fields.id_token_hint && fields.client_id === clientId
+        return { status: 302 }
+      }
+      assert.equal(url, issuer + '/token')
+      exchanges++
+      if (exchanges === 1) {
+        assert.equal(fields.grant_type, 'authorization_code')
+        assert.equal(createHash('sha256').update(fields.code_verifier).digest('base64url'), params.get('code_challenge'))
+        assert.equal(fields.redirect_uri, params.get('redirect_uri'))
+      } else {
+        assert.equal(fields.grant_type, 'refresh_token')
+        assert.ok(fields.refresh_token === stored.refresh)
+      }
+      return { status: 200, data: { token_type: 'Bearer', access_token: randomUUID(), refresh_token: randomUUID(),
+        expires_in: exchanges === 1 ? 5 : 3600, id_token: idToken({ nonce: params.get('nonce') }) } }
+    }
+  })
+  t.after(sso.cancel)
+  assert.ok(await sso.signIn())
+  assert.equal(params.get('code_challenge_method'), 'S256')
+  assert.equal(params.get('client_id'), clientId)
+  assert.ok(params.get('nonce') && params.get('state'))
+  const uri = params.get('redirect_uri')
+  assert.match(uri, /^http:\/\/127\.0\.0\.1:\d+\/auth\/callback$/)
+  assert.equal((await fetch(uri + '?state=invalid&code=a')).status, 400)
+  assert.equal(exchanges, 0)
+  const response = await fetch(uri + '?code=x&state=' + params.get('state'))
+  assert.equal(response.status, 200)
+  const page = await response.text()
+  assert.match(page, /Vuelva/)
+  const nonce = page.match(/<style nonce="([^"]+)">/)[1]
+  assert.ok(response.headers.get('content-security-policy').includes("'nonce-" + nonce + "'"))
+  assert.ok(await finished)
+  const [a, b] = await Promise.all([sso.token(), sso.token()])
+  assert.ok(a && a === b && b === stored.access)
+  assert.equal(exchanges, 2)
+  assert.equal(await sso.signOut(), true)
+  assert.ok(loggedOut)
+  assert.equal(stored, null)
+  assert.equal(await sso.token(), null)
+})
+
+test('a restored session never renews at a different origin or after grant revocation', async () => {
+  const saved = {
+    issuer, clientId, sub: 'person', tokenUrl: issuer + '/token',
+    expires: 0, access: randomUUID(), refresh: randomUUID(), idToken: idToken({})
+  }
+  let calls = 0, cleared = false
+  function from(session) {
+    return ssoManager({
+      settings: () => ({ core: issuer, clientId }),
+      vault: { read: () => session, save: value => { cleared = !value } },
+      request: async () => { calls++; return { status: 400, data: { error: 'invalid_grant' } } }
+    })
+  }
+  assert.equal(await from({ ...saved, tokenUrl: 'https://other.example/token' }).token(), null)
+  assert.equal(calls, 0)
+  assert.equal(await from(saved).token(), null)
+  assert.equal(calls, 1)
+  assert.ok(cleared)
+})

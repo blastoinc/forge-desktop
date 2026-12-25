@@ -1,0 +1,196 @@
+const { createHash, randomBytes } = require('node:crypto')
+const { coreOrigin, external } = require('./security')
+const { startLoopbackAuth } = require('./auth')
+
+const flowTimeout = 180000
+const random = () => randomBytes(32).toString('base64url')
+const text = value => typeof value === 'string' && /^[!-~]{1,16384}$/.test(value)
+
+/** Requests without cookies that report redirects instead of following them. Passing fields sends a form POST. */
+function createRequest(net, timeout = 10000) {
+  return (url, fields) => new Promise((resolve, reject) => {
+    const request = net.request({
+      url, method: fields ? 'POST' : 'GET', redirect: 'manual', credentials: 'omit', cache: 'no-store'
+    })
+    const timer = setTimeout(() => request.abort(), timeout)
+    const settle = (done, value) => { clearTimeout(timer); done(value) }
+    const fail = error => settle(reject, error || new Error('Request ended early'))
+    request.on('error', fail)
+    request.on('abort', () => fail())
+    request.on('redirect', (status, method, location) => settle(resolve, { status, location, data: null }))
+    request.on('response', response => {
+      const chunks = []
+      let size = 0
+      response.on('error', fail)
+      response.on('aborted', () => fail())
+      response.on('data', chunk => {
+        size += chunk.length
+        if (size > 262144) request.abort()
+        else chunks.push(chunk)
+      })
+      response.on('end', () => {
+        let data = null
+        try { data = JSON.parse(Buffer.concat(chunks).toString('utf8')) } catch {}
+        settle(resolve, { status: response.statusCode, location: null, data })
+      })
+    })
+    request.setHeader('Accept', 'application/json')
+    if (!fields) return request.end()
+    request.setHeader('Content-Type', 'application/x-www-form-urlencoded')
+    request.end(new URLSearchParams(fields).toString())
+  })
+}
+
+async function discoverCore(issuer, request) {
+  if (!issuer || coreOrigin(issuer) !== issuer) throw new Error('Invalid Core origin')
+  const { status, data } = await request(issuer + '/.well-known/openid-configuration')
+  const methods = data?.code_challenge_methods_supported
+  if (status !== 200 || data?.issuer !== issuer || (methods && (!Array.isArray(methods) || !methods.includes('S256'))) ||
+      data.authorization_endpoint !== issuer + '/authorize' || data.token_endpoint !== issuer + '/token') {
+    throw new Error('Invalid Core configuration')
+  }
+  return {
+    issuer, authorizeUrl: data.authorization_endpoint, tokenUrl: data.token_endpoint,
+    logoutUrl: data.end_session_endpoint === issuer + '/logout' ? data.end_session_endpoint : null
+  }
+}
+
+function pkce(verifier = random()) {
+  return { verifier, challenge: createHash('sha256').update(verifier).digest('base64url') }
+}
+
+// Only accept ID tokens from the pinned TLS token endpoint. Never accept one from a callback.
+function idClaims(token, { issuer, clientId, nonce, sub }) {
+  const claims = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8'))
+  if (claims.iss !== issuer || ![claims.aud].flat().includes(clientId) || (claims.azp && claims.azp !== clientId) ||
+      !text(claims.sub) || (sub && claims.sub !== sub) || (nonce && claims.nonce !== nonce) ||
+      (!Number.isFinite(claims.exp) || claims.exp <= Date.now() / 1000)) throw new Error('Invalid Core ID token')
+  return claims
+}
+
+/** Trades a code or refresh token for a session. An error with refused set means that Core ended the grant. */
+async function exchange(request, grant, fields) {
+  const { status, data } = await request(grant.tokenUrl, { client_id: grant.clientId, ...fields })
+  if (status !== 200) {
+    throw Object.assign(new Error('Core refused the token request'), { refused: data?.error === 'invalid_grant' })
+  }
+  if (!text(data?.access_token) || (!text(data.id_token) && !(grant.sub && data.id_token === undefined)) || !/^bearer$/i.test(data.token_type)) {
+    throw new Error('Invalid Core token response')
+  }
+  const sub = data.id_token ? idClaims(data.id_token, grant).sub : grant.sub
+  const { issuer, clientId, tokenUrl, logoutUrl } = grant
+  return {
+    issuer, clientId, tokenUrl, logoutUrl, sub,
+    access: data.access_token, idToken: data.id_token ?? grant.idToken,
+    refresh: text(data.refresh_token) ? data.refresh_token : grant.refresh ?? null,
+    expires: Date.now() + (data.expires_in > 0 ? data.expires_in : 300) * 1000
+  }
+}
+
+function ssoManager({ settings, language, theme, request, open, vault, done, ended = () => {} }) {
+  let flow, refreshing
+  let session = vault.read()
+  const active = () => session && session.issuer === settings().core && session.clientId === settings().clientId
+  if (!active() || !text(session.access) || !text(session.sub) || !text(session.idToken) ||
+      !Number.isFinite(session.expires) || session.tokenUrl !== session.issuer + '/token' ||
+      (session.logoutUrl && session.logoutUrl !== session.issuer + '/logout')) session = null
+
+  function save(next) {
+    session = next
+    vault.save(next)
+    if (!next) ended()
+  }
+  function cancel() {
+    flow?.close()
+    flow = null
+  }
+  function forget() {
+    cancel()
+    save(null)
+  }
+  async function signIn() {
+    cancel()
+    const { core, clientId } = settings()
+    const attempt = flow = { close() {} }
+    const state = random(), nonce = random()
+    const { verifier, challenge } = pkce()
+    try {
+      const grant = { ...await discoverCore(core, request), clientId, nonce }
+      if (flow !== attempt) return false
+      const listener = await startLoopbackAuth({ state, language, theme, receive: async data => {
+        if (flow !== attempt || data.state !== state) return
+        clearTimeout(attempt.timer)
+        let ok = false
+        try {
+          const next = await exchange(request, grant, {
+            grant_type: 'authorization_code', code: data.code,
+            redirect_uri: listener.redirectUri, code_verifier: verifier
+          })
+          if (flow !== attempt || settings().core !== core || settings().clientId !== clientId) return
+          save(next)
+          ok = true
+        } catch {}
+        if (flow === attempt) { flow = null; done(ok) }
+      } })
+      if (flow !== attempt) { listener.close(); return false }
+      attempt.close = () => { clearTimeout(attempt.timer); listener.close() }
+      attempt.timer = setTimeout(() => { if (flow === attempt) { cancel(); done(false) } }, flowTimeout)
+      attempt.timer.unref()
+      const params = new URLSearchParams({
+        response_type: 'code', client_id: clientId, redirect_uri: listener.redirectUri,
+        scope: 'openid profile email offline_access', state, nonce,
+        code_challenge: challenge, code_challenge_method: 'S256', surface: 'desktop'
+      })
+      const url = external(grant.authorizeUrl + '?' + params, core)
+      if (!url) throw new Error('Invalid Core URL')
+      await open(url)
+      return true
+    } catch {
+      if (flow === attempt) cancel()
+      return false
+    }
+  }
+
+  async function refresh(previous) {
+    try {
+      const next = await exchange(request, previous, { grant_type: 'refresh_token', refresh_token: previous.refresh })
+      if (session !== previous || !active()) return null
+      save(next)
+      return next.access
+    } catch (error) {
+      if (session !== previous || !active()) return null
+      if (error.refused) save(null)
+      return !error.refused && Date.now() < previous.expires ? previous.access : null
+    }
+  }
+  function token() {
+    if (!active()) return null
+    if (Date.now() < session.expires - 30000) return session.access
+    if (!session.refresh) {
+      if (Date.now() < session.expires) return session.access
+      save(null)
+      return null
+    }
+    // Core refresh tokens are single use. Share one renewal across concurrent requests.
+    if (refreshing?.session !== session) {
+      const previous = session
+      refreshing = { session, promise: refresh(session).finally(() => {
+        if (refreshing?.session === previous) refreshing = null
+      }) }
+    }
+    return refreshing.promise
+  }
+  async function signOut() {
+    const previous = active() && session
+    forget()
+    if (!previous) return true
+    if (!previous.logoutUrl) return false
+    try {
+      const { status } = await request(previous.logoutUrl, { client_id: previous.clientId, id_token_hint: previous.idToken })
+      return status >= 200 && status < 400
+    } catch { return false }
+  }
+  return { signIn, signOut, token, forget, cancel, signedIn: () => !!active() }
+}
+
+module.exports = { createRequest, discoverCore, pkce, idClaims, ssoManager }

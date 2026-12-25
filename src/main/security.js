@@ -1,0 +1,36 @@
+const preferences = Object.freeze({
+  contextIsolation: true, nodeIntegration: false, sandbox: true,
+  webSecurity: true, spellcheck: true, webviewTag: false, navigateOnDragDrop: false
+})
+
+function coreOrigin(value) {
+  if (typeof value !== 'string' || !/^https:\/\/[^\s/?#@\\]+\/?$/i.test(value)) return null
+  try {
+    const url = new URL(value)
+    return url.href === url.origin + '/' ? url.origin : null
+  } catch { return null }
+}
+
+function external(value, origin) {
+  if (!coreOrigin(origin) || typeof value !== 'string' || /[\s\\#]/.test(value)) return null
+  try {
+    const url = new URL(value)
+    if (url.origin === origin && url.protocol === 'https:' && !url.username && !url.password &&
+        url.pathname === '/authorize' && value.startsWith(origin + '/authorize?')) return url.href
+  } catch {}
+  return null
+}
+
+function guard(contents) {
+  for (const name of ['will-navigate', 'will-frame-navigate', 'will-redirect', 'will-attach-webview']) {
+    contents.on(name, event => event.preventDefault())
+  }
+  contents.setWindowOpenHandler(() => ({ action: 'deny' }))
+}
+
+function trustedSender(event, contents, page) {
+  return !!contents && !contents.isDestroyed() && event.sender === contents &&
+    !!event.senderFrame && event.senderFrame === contents.mainFrame && event.senderFrame.url === page
+}
+
+module.exports = { preferences, coreOrigin, external, guard, trustedSender }
