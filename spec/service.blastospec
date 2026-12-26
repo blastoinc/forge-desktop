@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "app-quick-desktop",
   "repo": "blastoinc/forge-desktop",
-  "revision": 8,
+  "revision": 9,
   "purpose": "Generate, preview and refine small Blasto command-line tools and local desktop apps with Core. Build on GitHub Actions and save a verified executable for each requested platform.",
   "runtime": ["electron", "node", "github-actions"],
   "compatibility": {
@@ -35,7 +35,7 @@
       "Start GitHub sign-in with POST /api/connectors/oauth/github/start, then complete GitHub device flow and open only https://github.com/login/device."
     ],
     "storage": {
-      "durable_backends": ["Local settings JSON in the Blasto Quick Desktop userData folder", "OS-encrypted Core and GitHub vaults keyed to the Blasto Quick Desktop storage identity"],
+      "durable_backends": ["Local settings JSON in the Blasto Quick Desktop userData folder stores repository, theme and language", "OS-encrypted Core and GitHub vaults keyed to the Blasto Quick Desktop storage identity"],
       "blob_backends": ["GitHub Actions artifacts"],
       "worker_local_rules": ["Keep generated sources in memory until explicitly dispatched. Remove temporary download files on success and error."]
     },
@@ -45,7 +45,7 @@
       "mfa_methods": [],
       "invariants": [
         "Pin Core to the configured HTTPS origin. Use the system browser and a single-use http://127.0.0.1:{port}/auth/callback with state and nonce.",
-        "Use the shipped Core origin https://core.blasto.dev and public client quick-desktop. Ignore saved custom Core URL and client values.",
+        "Use the shipped Core origin https://core.blasto.dev and public client quick-desktop. settings.json does not store Core URL or client ID. On load, remove leftover core and clientId keys and rewrite the file.",
         "Use safeStorage or memory only. Never log or return credentials. Do not send GitHub credentials to artifact redirects."
       ]
     },

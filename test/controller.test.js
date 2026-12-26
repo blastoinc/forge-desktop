@@ -4,7 +4,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { randomUUID } = require('node:crypto')
 const { controller } = require('../src/main/controller')
-const { createStore, defaults } = require('../src/main/store')
+const { createStore, defaults, core } = require('../src/main/store')
 const { decodePayload } = require('../src/shared/project')
 const { project, linux, windows, token, archive, binary, manifest, temp } = require('./fixtures')
 
@@ -16,7 +16,7 @@ test('main retains the last valid preview and hands only its checked artifact to
   let github, shown, submitted = 0
   const request = async (url, init) => {
     const { pathname } = new URL(url)
-    if (url.startsWith(defaults.core + '/')) {
+    if (url.startsWith(core + '/')) {
       assert.ok(!init.headers.Authorization || init.headers.Authorization === 'Bearer ' + apiKey)
       if (pathname === '/api/tasks/submit') return Response.json({ task_ids: ['job-' + ++submitted] })
       if (pathname === '/api/jobs/job-1') return Response.json({ status: 'review', output: project })

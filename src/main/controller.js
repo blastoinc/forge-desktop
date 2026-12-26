@@ -1,7 +1,7 @@
 const { generator } = require('./generator')
 const { builder } = require('./builder')
 const { download } = require('./downloads')
-const { currentRepo, settings } = require('./store')
+const { currentRepo, settings, core: coreOrigin } = require('./store')
 const { listGitHubRepos, createGitHubRepo, listCoreRepos, createCoreRepo } = require('./repos')
 const { catalogs, negotiate } = require('../shared/i18n')
 const { TARGETS } = require('../shared/project')
@@ -26,9 +26,8 @@ function controller({ store, github, sso, githubAuth, languages, appearance, dow
   const savedToken = () => secret()?.token || null
   async function coreAccess() {
     if (!sso.signedIn()) return null
-    const origin = store.get().core
     const access = await sso.token()
-    return access && store.get().core === origin ? { origin, access } : null
+    return access ? { origin: coreOrigin, access } : null
   }
   function snapshot() {
     return {
@@ -65,8 +64,7 @@ function controller({ store, github, sso, githubAuth, languages, appearance, dow
     return snapshot()
   }
   function core(signal) {
-    const origin = store.get().core
-    return generator({ origin, token: () => store.get().core === origin ? sso.token() : null, request, signal })
+    return generator({ origin: coreOrigin, token: () => sso.token(), request, signal })
   }
   async function models() {
     const api = core()

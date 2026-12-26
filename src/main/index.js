@@ -4,7 +4,7 @@ const { pathToFileURL } = require('node:url')
 const { autoUpdater } = require('electron-updater')
 const paths = require('./paths')
 const { preferences, guard, trustedSender, githubDevice } = require('./security')
-const { createStore, createVault } = require('./store')
+const { createStore, createVault, core, clientId } = require('./store')
 const { createRequest, ssoManager } = require('./sso')
 const { githubAuthManager } = require('./github-auth')
 const { controller } = require('./controller')
@@ -30,8 +30,9 @@ function start() {
     if (contents && !contents.isDestroyed() && contents.getURL() === page) contents.send('quick:event', data)
   }
 
+  const shipped = () => ({ core, clientId })
   const sso = ssoManager({
-    settings: store.get, language, theme, request: createRequest(net),
+    settings: shipped, language, theme, request: createRequest(net),
     vault: createVault(local('core.bin'), safeStorage), open: url => shell.openExternal(url),
     done(ok) {
       window?.show()
@@ -44,7 +45,7 @@ function start() {
   const update = updates(autoUpdater, dialog, key => translator(language())(key), () => app.isPackaged)
   const github = createVault(local('github.bin'), safeStorage)
   const githubAuth = githubAuthManager({
-    settings: store.get, sso, vault: github, emit,
+    settings: shipped, sso, vault: github, emit,
     open: url => {
       const target = githubDevice(url)
       if (!target) throw new Error('githubAuthFailed')
