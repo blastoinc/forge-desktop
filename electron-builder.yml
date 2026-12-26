@@ -1,5 +1,5 @@
 appId: dev.blasto.quick.desktop
-productName: Blasto Quick Desktop
+productName: Blasto Forge Desktop
 asar: true
 extraMetadata:
   main: dist-app/main.js
@@ -15,7 +15,7 @@ files:
   - "!scripts/**/*"
   - "!node_modules/**/*"
 icon: build/icon.png
-artifactName: "Blasto-Quick-Desktop-${version}-${arch}.${ext}"
+artifactName: "Blasto-Forge-Desktop-${version}-${arch}.${ext}"
 mac:
   category: public.app-category.developer-tools
   hardenedRuntime: true
@@ -44,5 +44,5 @@ linux:
 publish:
   provider: github
   owner: blastoinc
-  repo: app-quick-desktop
+  repo: forge-desktop
   releaseType: draft

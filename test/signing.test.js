@@ -106,7 +106,7 @@ test('Windows prepackaged update metadata keeps the verified publisher', t => {
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
   fs.mkdirSync(path.join(dir, 'resources'))
   const file = path.join(dir, 'resources', 'app-update.yml')
-  fs.writeFileSync(file, 'provider: github\nowner: blastoinc\nrepo: app-quick-desktop\n')
+  fs.writeFileSync(file, 'provider: github\nowner: blastoinc\nrepo: forge-desktop\n')
   pinWindowsPublisher(dir, 'Blasto Inc')
   assert.match(fs.readFileSync(file, 'utf8'), /publisherName:\n  - "Blasto Inc"/)
   pinWindowsPublisher(dir, 'Blasto Inc')

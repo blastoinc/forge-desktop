@@ -61,6 +61,30 @@ test('main retains the last valid preview and hands only its checked artifact to
   for (const secret of [token, apiKey, 'api.github.com', shown]) assert.ok(!publicData.includes(secret))
 })
 
+test('an install saved before the repository rename dispatches builds to the renamed repository', async t => {
+  const dir = temp(t)
+  const file = path.join(dir, 'settings.json')
+  const former = 'blastoinc/app-quick-desktop'
+  fs.writeFileSync(file, JSON.stringify({ ...defaults, repo: former }))
+  const dispatched = []
+  const { invoke } = controller({
+    store: createStore(file), downloads: dir, github: { read: () => ({ repo: former, token }) },
+    sso: { token: () => token }, emit() {},
+    async request(url, { headers }) {
+      const { pathname } = new URL(url)
+      if (pathname.endsWith('/submit')) return Response.json({ id: 'job' })
+      if (pathname === '/api/jobs/job') return Response.json({ status: 'review', output: project })
+      dispatched.push(pathname)
+      assert.ok(headers.Authorization === 'Bearer ' + token)
+      return new Response(null, { status: 500 })
+    }
+  })
+  await invoke('generate', { type: 'cli', targets: [linux], description: 'Say hello' })
+  await invoke('build', { targets: [linux], sign: false })
+  assert.equal(dispatched[0], '/repos/blastoinc/forge-desktop/actions/workflows/build-generated-app.yml/dispatches')
+  assert.ok(dispatched.every(route => route.startsWith('/repos/blastoinc/forge-desktop/')))
+})
+
 test('stopping a partial build leaves the ready binary downloadable until the session resets', async t => {
   const dir = temp(t)
   const targets = [linux, windows]

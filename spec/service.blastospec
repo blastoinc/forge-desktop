@@ -2,8 +2,8 @@
   "version": 5,
   "kind": "service",
   "service": "app-quick-desktop",
-  "repo": "blastoinc/app-quick-desktop",
-  "revision": 5,
+  "repo": "blastoinc/forge-desktop",
+  "revision": 6,
   "purpose": "Generate, preview and refine small Blasto command-line tools and local desktop apps with Core. Build on GitHub Actions and save a verified executable for each requested platform.",
   "runtime": ["electron", "node", "github-actions"],
   "compatibility": {
@@ -23,7 +23,9 @@
     { "id": "build", "severity": "must", "rule": "Build cli or desktop with blasto build --release using the official SHA256SUMS-verified compiler, default 0.7.0. Select x86_64-pc-windows-msvc, aarch64-apple-darwin or x86_64-unknown-linux-gnu." },
     { "id": "signing", "severity": "must", "rule": "Compile without signing credentials. Only mark a build signed by Blasto Inc. after the platform verification passes. Signing disabled produces an explicitly unsigned artifact. Release signing is the default, and v* tags always sign. Use repository secrets and variables, not GitHub Actions environments. Windows signing uses Azure Artifact Signing with vars AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID, AZURE_SIGNING_ENDPOINT, AZURE_SIGNING_ACCOUNT and AZURE_CERTIFICATE_PROFILE. Optional secret AZURE_SIGNER_NAME, when set, must match the publisher exactly. Pin the verified Windows publisher into resources/app-update.yml before the prepackaged installer build. macOS signing uses secrets MACOS_CERTIFICATE_P12, MACOS_CERTIFICATE_PASSWORD and APPLE_API_KEY_P8, plus vars APPLE_API_KEY_ID, APPLE_API_ISSUER_ID and APPLE_TEAM_ID. Sign the DMG before notarization and verify it with codesign. If signing is requested and credentials are missing, fail closed with a clear error naming the missing secret or variable instead of shipping unsigned artifacts." },
     { "id": "integrity", "severity": "must", "rule": "Bind each build-manifest.json to its target, filename, app_type and blasto_version. Completed artifacts stay available for download after polling stops. Check size and SHA-256 before publishing the download. Never launch a generated binary." },
-    { "id": "packaging", "severity": "must", "rule": "Ship only compiled dist-app files, runtime icon, package metadata and license. Check ASAR contents, disable downgrades and require explicit consent before installing updates." }
+    { "id": "packaging", "severity": "must", "rule": "Ship only compiled dist-app files, runtime icon, package metadata and license. Check ASAR contents, disable downgrades and require explicit consent before installing updates." },
+    { "id": "identity", "severity": "must", "rule": "Show the product name Blasto Forge Desktop to users. Before app ready and the single-instance lock, set the internal Electron app name and the userData folder to Blasto Quick Desktop. safeStorage finds its macOS Keychain and Linux secret store key by that name, so upgrades keep saved settings, the Core session and the GitHub token. Set native menu labels and dialog titles to the product name explicitly. Do not change either internal value without migrating the vaults." },
+    { "id": "default_repo", "severity": "must", "rule": "The default workflow repository is blastoinc/forge-desktop. Read blastoinc/app-quick-desktop, its name before the GitHub rename, as the current default in saved settings, Settings input and the repository bound to the saved GitHub token, ignoring case. GitHub redirects the former name and the app rejects API redirects. Leave every other repository unchanged. Build with a saved token only in the repository it was saved for." }
   ],
   "architecture": {
     "boundaries": [
@@ -32,7 +34,7 @@
       "List repositories with GET /user/repos or GET /api/github/repos. Create a repository with POST /user/repos, POST /orgs/{org}/repos or POST /api/github/repos. Keep owner/name typing available when neither a GitHub token nor a Core session is present."
     ],
     "storage": {
-      "durable_backends": ["Local settings JSON", "OS-encrypted Core and GitHub vaults"],
+      "durable_backends": ["Local settings JSON in the Blasto Quick Desktop userData folder", "OS-encrypted Core and GitHub vaults keyed to the Blasto Quick Desktop storage identity"],
       "blob_backends": ["GitHub Actions artifacts"],
       "worker_local_rules": ["Keep generated sources in memory until explicitly dispatched. Remove temporary download files on success and error."]
     },

@@ -161,7 +161,7 @@ function generator({ origin, token, request = fetch, pause = wait, signal }) {
     }
     if (!id) {
       const result = await call('/api/tasks/submit', {
-        title: 'Blasto Quick ' + type + ' - ' + instruction(description).slice(0, 72),
+        title: 'Blasto Forge ' + type + ' - ' + instruction(description).slice(0, 72),
         // Core's chat routing keeps a code answer out of the default repository and PR pipeline.
         kind: 'code', work_type: 'chat', prompt, ...route
       })
