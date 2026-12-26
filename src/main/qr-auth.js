@@ -16,7 +16,7 @@ function pick(data, names) {
   return undefined
 }
 
-function expiresAt(data) {
+function expiresAt(data, fallback = DEFAULT_TTL_MS) {
   const raw = pick(data, ['expiresAt', 'expires_at', 'expires'])
   if (typeof raw === 'number' && Number.isFinite(raw)) return raw < 1e12 ? raw * 1000 : raw
   if (typeof raw === 'string' && raw) {
@@ -27,7 +27,24 @@ function expiresAt(data) {
   }
   const ttl = pick(data, ['expiresIn', 'expires_in', 'ttl', 'ttlSeconds', 'ttl_seconds'])
   if (typeof ttl === 'number' && ttl > 0) return Date.now() + ttl * 1000
-  return Date.now() + DEFAULT_TTL_MS
+  return Date.now() + fallback
+}
+
+/** Core returns a link code inside its QR address, not as a field of its own. */
+function linkCode(data) {
+  try {
+    const url = new URL(pick(data, ['qrUri', 'qr_uri']))
+    if (url.protocol === 'blasto:') return url.searchParams.get('code')
+  } catch {}
+  return undefined
+}
+
+/** Core names the person only inside the access token, and a renewal must return the same subject. */
+function subjectOf(access) {
+  try {
+    const { sub } = JSON.parse(Buffer.from(access.split('.')[1], 'base64url').toString('utf8'))
+    return text(sub) ? sub : undefined
+  } catch { return undefined }
 }
 
 function payloadFor(origin, mode, created) {
@@ -71,9 +88,8 @@ function sessionFromApproval(origin, clientId, grant, data) {
   const refresh = pick(nested, ['refresh_token', 'refreshToken', 'refresh'])
   const idToken = pick(nested, ['id_token', 'idToken'])
   const sessionCookie = pick(nested, ['sessionCookie', 'session_cookie', 'cookie'])
-  const expiresIn = pick(nested, ['expires_in', 'expiresIn'])
   if (!text(access)) return null
-  let sub = pick(data, ['sub', 'subject', 'userId', 'user_id']) || pick(nested, ['sub'])
+  let sub = pick(data, ['sub', 'subject', 'userId', 'user_id']) || pick(nested, ['sub']) || subjectOf(access)
   let email = pick(data, ['email']) || ''
   let displayName = pick(data, ['displayName', 'display_name', 'name']) || ''
   if (text(idToken)) {
@@ -89,7 +105,7 @@ function sessionFromApproval(origin, clientId, grant, data) {
   return {
     issuer: origin, clientId, tokenUrl: grant.tokenUrl, logoutUrl: grant.logoutUrl, sub,
     access, refresh: text(refresh) ? refresh : null, idToken: text(idToken) ? idToken : '',
-    expires: Date.now() + (expiresIn > 0 ? expiresIn : 300) * 1000,
+    expires: expiresAt(nested, 300000),
     email: typeof email === 'string' ? email : '',
     displayName: typeof displayName === 'string' && displayName ? displayName : (email || sub),
     avatarUrl: '',
@@ -128,7 +144,7 @@ function qrAuth({ settings, request = fetch, sso, restoreSession = () => {}, emi
     if (status < 200 || status >= 300 || !data) throw new Error(status === 0 ? 'connectionFailed' : 'qrFailed')
     const challengeId = pick(data, ['challengeId', 'challenge_id', 'challenge'])
     const pollToken = pick(data, ['pollToken', 'poll_token', 'token'])
-    const code = pick(data, ['code', 'linkCode', 'link_code'])
+    const code = pick(data, ['code', 'linkCode', 'link_code']) || linkCode(data)
     if (mode === 'approve' && (!token(challengeId) || !token(pollToken))) throw new Error('qrFailed')
     if (mode === 'link' && !token(code)) throw new Error('qrFailed')
     return {
@@ -167,7 +183,9 @@ function qrAuth({ settings, request = fetch, sso, restoreSession = () => {}, emi
         schedule()
         return
       }
-      const url = attempt.origin + STATUS_PATH + '?challengeId=' + encodeURIComponent(attempt.challengeId)
+      const url = attempt.origin + STATUS_PATH + '?challengeId=' + encodeURIComponent(attempt.challengeId) +
+        // Without its own client, Core issues tokens for another Blasto app.
+        '&clientId=' + encodeURIComponent(settings().clientId)
       const { status, data } = await readJson(request, url, {
         method: 'GET',
         headers: { Accept: 'application/json', 'X-QR-Poll-Token': attempt.pollToken }

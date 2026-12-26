@@ -243,8 +243,9 @@ function placeFormat(grid, mask) {
     const bit = (bits >>> (14 - i)) & 1
     grid[positions[i][0]][positions[i][1]] = bit
   }
-  for (let i = 0; i < 8; i++) grid[8][size - 1 - i] = (bits >>> (14 - i)) & 1
-  for (let i = 8; i < 15; i++) grid[size - 15 + i][8] = (bits >>> (14 - i)) & 1
+  // The second copy starts with the lowest bit at the right edge and ends with the highest at the bottom.
+  for (let i = 0; i < 8; i++) grid[8][size - 1 - i] = (bits >>> i) & 1
+  for (let i = 8; i < 15; i++) grid[size - 15 + i][8] = (bits >>> i) & 1
   grid[size - 8][8] = 1
 }
 
