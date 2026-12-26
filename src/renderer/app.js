@@ -266,6 +266,7 @@ function renderRepoList() {
       item.onmousedown = event => {
         event.preventDefault()
         $('repo').value = repo.full_name
+        $('repoSummary').textContent = repo.full_name
         hideRepoList()
       }
       list.append(item)
@@ -306,6 +307,8 @@ function showSettings() {
   creatingRepo = false
   $('confirmCreateRepo').disabled = false
   $('repo').value = state.repo
+  $('repoSummary').textContent = state.repo
+  $('repoOptions').open = false
   $('configError').textContent = ''
   $('newRepoName').value = $('newRepoOrg').value = ''
   $('newRepoPrivate').checked = true
@@ -313,13 +316,18 @@ function showSettings() {
   document.querySelector('.storage span').textContent = t(state.persistent ? 'encrypted' : 'memoryOnly')
   setRepoPicker(false)
   $('drawer').showModal()
-  loadRepos()
 }
 
+$('repoOptions').ontoggle = () => {
+  if ($('repoOptions').open) loadRepos()
+  else { repoRequest++; hideRepoList() }
+}
+$('repo').oninvalid = () => { $('repoOptions').open = true }
 $('settings').onclick = showSettings
 $('close').onclick = () => $('drawer').close()
 $('drawer').onclose = () => {
   settingsSession++
+  repoRequest++
   creatingRepo = false
   $('confirmCreateRepo').disabled = false
   hideRepoList()
@@ -331,7 +339,7 @@ $('drawer').oncancel = event => {
   hideRepoList()
 }
 $('repo').onfocus = () => { if (repoSource !== 'none') renderRepoList() }
-$('repo').oninput = () => { if (repoSource !== 'none') { repoIndex = -1; renderRepoList() } }
+$('repo').oninput = () => { $('repoSummary').textContent = $('repo').value; if (repoSource !== 'none') { repoIndex = -1; renderRepoList() } }
 $('repo').onblur = () => { setTimeout(hideRepoList, 120) }
 $('repo').onkeydown = event => {
   if (repoSource === 'none' || $('repoList').hidden) return
@@ -347,6 +355,7 @@ $('repo').onkeydown = event => {
   } else if (event.key === 'Enter' && repoIndex >= 0 && matches[repoIndex]) {
     event.preventDefault()
     $('repo').value = matches[repoIndex].full_name
+    $('repoSummary').textContent = $('repo').value
     hideRepoList()
   } else if (event.key === 'Escape') {
     event.preventDefault()
@@ -377,6 +386,7 @@ $('confirmCreateRepo').onclick = async () => {
     repos.sort((a, b) => a.full_name.localeCompare(b.full_name, 'en', { sensitivity: 'base' }))
     if ($('repo').value !== selectedRepo) return
     $('repo').value = created.full_name
+    $('repoSummary').textContent = created.full_name
     $('createRepoForm').hidden = true
     notify('repoCreated')
   } catch (error) {
@@ -408,7 +418,7 @@ $('githubCancel').onclick = async () => {
 $('githubOut').onclick = async () => {
   try {
     renderState(await call('signOutGitHub'))
-    loadRepos()
+    if ($('repoOptions').open) loadRepos()
   } catch (error) { $('configError').textContent = t(errorKey(error)) }
 }
 $('config').onsubmit = async event => {
@@ -670,7 +680,7 @@ api.subscribe(data => {
       break
     case 'github':
       if (!data.ok) notify('githubAuthFailed')
-      refresh().then(() => { if ($('drawer').open) loadRepos() })
+      refresh().then(() => { if ($('drawer').open && $('repoOptions').open) loadRepos() })
       break
     case 'reset':
       loggingIn = false

@@ -190,6 +190,8 @@
     <form id="config">
       <div class="row"><h2 id="settingsTitle" data-text="settings"></h2><button type="button" class="icon" id="close" data-label="close"><svg><use href="#cross"/></svg></button></div>
       <h3>GitHub Actions</h3>
+      <details id="repoOptions">
+        <summary><span data-text="repo"></span>: <span id="repoSummary"></span></summary>
       <label class="repoField"><span data-text="repo"></span>
         <div class="repoPicker">
           <input id="repo" required maxlength="140" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="repoList" data-placeholder="repoSearch">
@@ -203,6 +205,7 @@
         <label class="check"><input type="checkbox" id="newRepoPrivate" checked><span data-text="repoPrivate"></span></label>
         <button type="button" id="confirmCreateRepo" data-text="createRepoConfirm"></button>
       </div>
+      </details>
       <p id="githubStatus"></p>
       <p id="githubCode" hidden></p>
       <button type="button" id="githubAuth" data-text="signInGitHub"></button>
