@@ -145,3 +145,71 @@ test('a restored session never renews at a different origin or after grant revoc
   assert.equal(calls, 1)
   assert.ok(cleared)
 })
+
+test('a shared session uses tokens renewed by another app and signs out without an ID token', async () => {
+  const saved = {
+    issuer, clientId: 'bots-desktop', sub: 'person', tokenUrl: issuer + '/token', logoutUrl: issuer + '/logout',
+    expires: 0, access: 'old', refresh: 'old-refresh', idToken: ''
+  }
+  const fresh = { access: 'theirs', refresh: 'their-refresh', expires: Date.now() + 300000 }
+  function from({ newer, session = saved, patience, status = 200 }) {
+    const calls = [], writes = []
+    const sso = ssoManager({
+      settings: () => ({ core: issuer, clientId }), patience,
+      vault: { read: () => session, save: value => { writes.push(value) }, newer },
+      request: async (url, fields) => {
+        calls.push([url, fields])
+        return url === issuer + '/token' ? { status: 400, data: { error: 'invalid_grant' } } : { status }
+      }
+    })
+    return { sso, calls, writes }
+  }
+  const early = from({ newer: () => fresh })
+  assert.equal(await early.sso.token(), 'theirs')
+  assert.equal(early.calls.length, 0)
+  let asked = 0
+  const late = from({ newer: () => asked++ ? fresh : undefined })
+  assert.equal(await late.sso.token(), 'theirs')
+  assert.equal(late.calls[0][1].client_id, 'bots-desktop')
+  assert.equal(late.writes.includes(null), false)
+  const writes = []
+  const renewing = ssoManager({
+    settings: () => ({ core: issuer, clientId }), vault: { read: () => ({ ...saved, accountId: 'bots|ada' }), save: value => writes.push(value) },
+    request: async () => ({ status: 200, data: { access_token: 'new', token_type: 'Bearer', expires_in: 300 } })
+  })
+  assert.equal(await renewing.token(), 'new')
+  assert.equal(writes[0].accountId, 'bots|ada')
+  assert.equal(writes[0].clientId, 'bots-desktop')
+  const ended = from({ newer: () => null, patience: 60000 })
+  assert.equal(await ended.sso.token(), null)
+  assert.deepEqual(ended.writes, [null])
+  const leaving = from({ session: { ...saved, expires: Date.now() + 300000 } })
+  assert.equal(await leaving.sso.signOut(), true)
+  assert.deepEqual(leaving.calls, [[issuer + '/revoke', { token: 'old' }]])
+  assert.equal(await from({ session: { ...saved, expires: Date.now() + 300000 }, status: 302 }).sso.signOut(), false)
+})
+
+test('concurrent requests share one renewal of tokens adopted from another app', async () => {
+  const saved = {
+    issuer, clientId, sub: 'user-1', tokenUrl: issuer + '/token', logoutUrl: issuer + '/logout',
+    expires: 0, access: 'old', refresh: 'old-refresh', idToken: ''
+  }
+  const used = []
+  const sso = ssoManager({
+    settings: () => ({ core: issuer, clientId }),
+    vault: {
+      read: () => saved, save() {},
+      // The other app's tokens are newer but also about to expire.
+      newer: active => active.refresh === 'old-refresh'
+        ? { access: 'theirs', refresh: 'their-refresh', expires: Date.now() + 1000 } : undefined
+    },
+    request: async (_, fields) => {
+      used.push(fields.refresh_token)
+      await new Promise(resolve => setImmediate(resolve))
+      return { status: 200, data: { access_token: 'new', token_type: 'Bearer', expires_in: 300 } }
+    }
+  })
+  assert.deepEqual(await Promise.all([sso.token(), sso.token()]), ['new', 'new'])
+  assert.deepEqual(used, ['their-refresh'])
+  assert.equal(await sso.token(), 'new')
+})

@@ -85,16 +85,18 @@ async function exchange(request, grant, fields) {
     refresh: text(data.refresh_token) ? data.refresh_token : grant.refresh ?? null,
     expires: Date.now() + (data.expires_in > 0 ? data.expires_in : 300) * 1000,
     email: grant.email || '', displayName: grant.displayName || '', avatarUrl: grant.avatarUrl || '',
-    sessionCookie: grant.sessionCookie || null
+    sessionCookie: grant.sessionCookie || null,
+    // The saved account that this session came from, so its new tokens go back to it.
+    ...(grant.accountId && { accountId: grant.accountId })
   }
 }
 
-function ssoManager({ settings, language, theme, request, open, vault, done, ended = () => {} }) {
+function ssoManager({ settings, language, theme, request, open, vault, done, ended = () => {}, patience = 4000 }) {
   let flow, refreshing
   let session = vault.read()
-  const active = () => session && session.issuer === settings().core && session.clientId === settings().clientId
+  const active = () => session && session.issuer === settings().core
   function usable(value) {
-    return value && value.issuer === settings().core && value.clientId === settings().clientId &&
+    return value && value.issuer === settings().core && text(value.clientId) &&
       text(value.access) && text(value.sub) && Number.isFinite(value.expires) &&
       value.tokenUrl === value.issuer + '/token' &&
       (!value.idToken || text(value.idToken)) &&
@@ -102,9 +104,10 @@ function ssoManager({ settings, language, theme, request, open, vault, done, end
   }
   if (!usable(session)) session = null
 
-  function save(next) {
+  function save(next, renewed = false) {
+    const last = next ? null : session
     session = next
-    try { vault.save(next) }
+    try { vault.save(next, { ended: last, renewed }) }
     finally { if (!next) ended() }
   }
   function cancel() {
@@ -164,13 +167,43 @@ function ssoManager({ settings, language, theme, request, open, vault, done, end
     }
   }
 
+  /** Uses tokens that another Blasto app already renewed. Core accepts each refresh token only once. */
+  function takeNewer(active) {
+    const tokens = vault.newer?.(active)
+    if (!tokens) return null
+    session = { ...active, ...tokens }
+    // A renewal that is already running continues with these tokens, so callers must keep sharing it.
+    if (refreshing?.session === active) refreshing.session = session
+    return session
+  }
+
+  /**
+   * Core refuses a refresh token that another Blasto app used a moment earlier. That app may still be saving its new
+   * tokens, so wait for them before treating the session as ended.
+   */
+  async function awaitNewer(active) {
+    for (let left = patience; session === active; left -= 200) {
+      const renewed = takeNewer(active)
+      if (renewed) return renewed
+      if (left <= 0 || vault.newer?.(active) === null) return null
+      await new Promise(resolve => setTimeout(resolve, 200))
+    }
+    return null
+  }
+
   async function refresh(previous) {
+    const taken = takeNewer(previous)
+    if (taken && Date.now() < taken.expires - 30000) return taken.access
+    previous = taken || previous
     try {
       const next = await exchange(request, previous, { grant_type: 'refresh_token', refresh_token: previous.refresh })
       if (session !== previous || !active()) return null
-      save(next)
+      save(next, true)
       return next.access
     } catch (error) {
+      if (session !== previous || !active()) return null
+      const renewed = error.refused && await awaitNewer(previous)
+      if (renewed) return Date.now() < renewed.expires ? renewed.access : refresh(renewed)
       if (session !== previous || !active()) return null
       if (error.refused) save(null)
       return !error.refused && Date.now() < previous.expires ? previous.access : null
@@ -186,19 +219,23 @@ function ssoManager({ settings, language, theme, request, open, vault, done, end
     }
     // Core refresh tokens are single use. Share one renewal across concurrent requests.
     if (refreshing?.session !== session) {
-      const previous = session
-      refreshing = { session, promise: refresh(session).finally(() => {
-        if (refreshing?.session === previous) refreshing = null
-      }) }
+      const renewal = refreshing = { session }
+      renewal.promise = refresh(session).finally(() => {
+        if (refreshing === renewal) refreshing = null
+      })
     }
     return refreshing.promise
   }
   async function logout(previous) {
     if (!previous) return true
-    if (!previous.logoutUrl) return false
+    // QR sign-in returns no ID token, and Core ignores a sign-out page visit that does not name the session.
+    const named = text(previous.idToken)
+    const url = named ? previous.logoutUrl : previous.issuer + '/revoke'
+    if (!url) return false
     try {
-      const { status } = await request(previous.logoutUrl, { client_id: previous.clientId, id_token_hint: previous.idToken })
-      return status >= 200 && status < 400
+      const { status } = await request(url, named
+        ? { client_id: previous.clientId, id_token_hint: previous.idToken } : { token: previous.access })
+      return status >= 200 && status < (named ? 400 : 300)
     } catch { return false }
   }
   async function signOut() {

@@ -128,3 +128,74 @@ test('shared account writers merge against the latest disk state', t => {
   vault.save({ ...session, access: 'rotated-token', expires: Date.now() + 120000 })
   assert.equal(createSharedAccounts(file).active().tokens.sessionCookie, merged.active().email + '-cookie')
 })
+
+test('accounts from other Blasto apps survive a change made in Forge', t => {
+  const file = path.join(temp(t), 'shared-accounts.json')
+  const store = createSharedAccounts(file)
+  const vault = createAccountVault(store, 'quick-desktop')
+  const core = 'https://core.example'
+  const bots = {
+    id: 'https://bots.example|ada@example.test', baseUrl: 'https://bots.example', coreUrl: core, email: 'ada@example.test',
+    displayName: 'Ada', sub: 'user-1', clientId: 'bots-desktop',
+    tokens: { accessToken: 'one', refreshToken: 'refresh-one', expiresAt: new Date(0).toISOString() }
+  }
+  store.upsert(bots)
+  const disk = JSON.parse(fs.readFileSync(file, 'utf8'))
+  disk.accounts[0].surface = 'desktop'
+  const node = { id: 'node|ada', baseUrl: 'http://core.lan', tokens: { sessionCookie: 'enc:v1:a:b:c' } }
+  disk.accounts.push(node)
+  fs.writeFileSync(file, JSON.stringify(disk))
+  store.load()
+  const session = vault.read()
+  // Core accepts the refresh token only from the app that received it.
+  assert.equal(session.clientId, 'bots-desktop')
+  assert.equal(vault.newer(session), undefined)
+  vault.save({ ...session, access: 'two', refresh: 'refresh-two', expires: Date.now() + 300000 })
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8'))
+  assert.equal(saved.accounts.length, 2)
+  assert.deepEqual(saved.accounts.find(account => account.id === node.id), node)
+  const kept = saved.accounts.find(account => account.id === bots.id)
+  assert.equal(kept.surface, 'desktop')
+  assert.equal(kept.baseUrl, bots.baseUrl)
+  assert.equal(kept.clientId, 'bots-desktop')
+  assert.equal(vault.newer(session).refresh, 'refresh-two')
+  store.remove(bots.id)
+  assert.equal(vault.newer(session), null)
+})
+
+test('a session keeps to its own account after another app switches accounts', t => {
+  const file = path.join(temp(t), 'shared-accounts.json')
+  const forge = createSharedAccounts(file)
+  const other = createSharedAccounts(file)
+  const vault = createAccountVault(forge, 'quick-desktop')
+  const make = name => ({
+    id: 'https://core.example|' + name, baseUrl: 'https://core.example', coreUrl: 'https://core.example',
+    email: name, displayName: name, sub: name, clientId: 'quick-desktop',
+    tokens: { accessToken: name + '-one', refreshToken: name + '-refresh', expiresAt: new Date(0).toISOString() }
+  })
+  const ada = make('ada@example.test'), bob = make('bob@example.test')
+  forge.upsert(bob)
+  forge.upsert(ada)
+  const session = vault.read()
+  assert.equal(session.accountId, ada.id)
+  other.load()
+  other.setActive(bob.id)
+  assert.equal(vault.newer(session), undefined)
+  vault.save({ ...session, access: 'two', refresh: 'refresh-two', expires: Date.now() + 300000 }, { renewed: true })
+  assert.equal(createSharedAccounts(file).snapshot().activeAccountId, bob.id)
+  // Forge still notices the switch, once.
+  assert.equal(forge.changed(), true)
+  assert.equal(forge.changed(), false)
+  vault.save(null, { ended: session })
+  assert.deepEqual(createSharedAccounts(file).snapshot().accounts.map(account => account.id), [bob.id])
+})
+
+test('Forge clears a shared account lock left by a stopped app', t => {
+  const file = path.join(temp(t), 'shared-accounts.json')
+  const store = createSharedAccounts(file)
+  fs.writeFileSync(file + '.lock', '')
+  const old = new Date(Date.now() - 60000)
+  fs.utimesSync(file + '.lock', old, old)
+  store.clear()
+  assert.equal(fs.existsSync(file + '.lock'), false)
+})

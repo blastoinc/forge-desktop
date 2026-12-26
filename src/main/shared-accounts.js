@@ -64,10 +64,11 @@ function withLock(file, action) {
       fs.writeFileSync(lock, String(process.pid), { flag: 'wx', mode: 0o600 })
       break
     } catch (error) {
-      if (error.code !== 'EEXIST') throw error
-      if (Date.now() - started > 4000) {
-        try { fs.rmSync(lock, { force: true }) } catch {}
-      }
+      // Windows reports EPERM while another app is removing the lock.
+      if (error.code !== 'EEXIST' && error.code !== 'EPERM') throw error
+      if (Date.now() - started > 8000) throw new Error('Shared accounts are busy')
+      // A lock this old belongs to an app that stopped before it finished.
+      try { if (Date.now() - fs.statSync(lock).mtimeMs > 5000) fs.rmSync(lock, { force: true }) } catch {}
       pause(25)
     }
   }
@@ -125,7 +126,7 @@ function decryptSecret(value, key) {
 }
 
 function emptyStore() {
-  return { schemaVersion: SCHEMA_VERSION, activeAccountId: null, accounts: [] }
+  return { schemaVersion: SCHEMA_VERSION, activeAccountId: null, accounts: [], others: [], otherActiveId: null }
 }
 
 function iso(value) {
@@ -166,7 +167,10 @@ function normalizeAccount(raw, key, decrypt) {
     if (typeof value !== 'string' || !value) return null
     return decrypt ? decryptSecret(value, key) : value
   }
+  // Keep the fields that only other Blasto apps know.
+  const { tokens: _tokens, ...saved } = raw
   return {
+    saved,
     id,
     baseUrl,
     coreUrl,
@@ -194,6 +198,7 @@ function encodeAccount(account, key) {
   }
   if (account.tokens?.expiresAt != null) tokens.expiresAt = account.tokens.expiresAt
   const encoded = {
+    ...account.saved,
     id: account.id,
     baseUrl: account.baseUrl,
     coreUrl: account.coreUrl,
@@ -213,11 +218,15 @@ function parseStore(raw, key) {
   if (!raw || typeof raw !== 'object' || raw.schemaVersion !== SCHEMA_VERSION || !Array.isArray(raw.accounts)) {
     return emptyStore()
   }
-  const accounts = raw.accounts.map(item => normalizeAccount(item, key, true)).filter(account => account?.tokens?.accessToken)
-  const ids = new Set(accounts.map(account => account.id))
-  const activeAccountId = typeof raw.activeAccountId === 'string' && ids.has(raw.activeAccountId)
-    ? raw.activeAccountId : null
-  return { schemaVersion: SCHEMA_VERSION, activeAccountId, accounts }
+  const accounts = [], others = []
+  for (const item of raw.accounts) {
+    const account = normalizeAccount(item, key, true)
+    if (account?.tokens.accessToken) accounts.push(account)
+    // Another Blasto app saved this one in a way that Forge cannot use, so it goes back unchanged.
+    else if (text(item?.id, 2400)) others.push(item)
+  }
+  const chosen = list => list.some(account => account.id === raw.activeAccountId) ? raw.activeAccountId : null
+  return { schemaVersion: SCHEMA_VERSION, activeAccountId: chosen(accounts), accounts, others, otherActiveId: chosen(others) }
 }
 
 function mostRecent(accounts) {
@@ -260,10 +269,11 @@ function accountFromSession(session, previous) {
   if (!session?.issuer || !session.access || !session.sub) return null
   const email = session.email || previous?.email || ''
   const subject = email || session.sub
-  const id = session.issuer + '|' + subject
+  // A session restored from a saved account goes back to that account, so the app that added it gets the new tokens.
+  const same = !!previous && previous.id === session.accountId
   return {
-    id,
-    baseUrl: session.issuer,
+    id: same ? previous.id : session.issuer + '|' + subject,
+    baseUrl: same ? previous.baseUrl : session.issuer,
     coreUrl: session.issuer,
     email,
     displayName: session.displayName || previous?.displayName || email || session.sub,
@@ -282,24 +292,44 @@ function accountFromSession(session, previous) {
   }
 }
 
+/** The saved account that a session came from. A session from a new sign-in has no account ID yet. */
+function accountOf(session, list) {
+  const known = list.filter(account => account.coreUrl === session.issuer)
+  if (session.accountId) return known.find(account => account.id === session.accountId)
+  return known.find(account => account.sub === session.sub || (!!session.email && account.email === session.email))
+}
+
 function createAccountVault(accounts, clientId) {
   return {
     read() {
       const account = accounts.active()
-      const session = sessionFromAccount(account, typeof clientId === 'function' ? clientId() : clientId)
-      if (session) session.clientId = typeof clientId === 'function' ? clientId() : clientId
-      return session
+      // Core ties a refresh token to the app that received it, so keep the client saved with the account.
+      return sessionFromAccount(account, typeof clientId === 'function' ? clientId() : clientId)
     },
-    save(session) {
+    /** Tokens saved for this session by another Blasto app, undefined while there are none, null without the account. */
+    newer(session) {
+      try {
+        const account = accountOf(session, accounts.peek().accounts)
+        if (!account) return null
+        const next = sessionFromAccount(account, session.clientId)
+        if (!next?.refresh || next.refresh === session.refresh || !(next.expires > session.expires)) return undefined
+        const { access, refresh, idToken, expires, clientId: owner } = next
+        return { access, refresh, idToken, expires, clientId: owner }
+      } catch { return undefined }
+    },
+    save(session, { ended, renewed = false } = {}) {
       if (!session) {
-        const current = accounts.active()
+        // Another app may have made a different account active, so remove the one that this session used.
+        const current = ended ? accountOf(ended, accounts.peek().accounts) : accounts.active()
         if (current) accounts.remove(current.id)
         return
       }
-      const previous = accounts.snapshot().accounts.find(account =>
-        account.coreUrl === session.issuer && (account.sub === session.sub || account.email === session.email))
+      const known = accounts.snapshot().accounts.filter(account => account.coreUrl === session.issuer)
+      const previous = known.find(account => account.id === session.accountId) ||
+        known.find(account => account.sub === session.sub || account.email === session.email)
       const next = accountFromSession(session, previous)
-      if (next) accounts.upsert(next, { activate: true })
+      // Renewing in the background must not undo an account switch made in another app.
+      if (next) accounts.upsert(next, { activate: !renewed })
     },
     secure: () => true
   }
@@ -325,12 +355,15 @@ function createSharedAccounts(file = sharedAccountsPath()) {
     return cache
   }
 
-  function writeDisk(next) {
+  function writeDisk(next, { others = cache.others, otherActiveId = cache.otherActiveId } = {}) {
     const key = loadKey(file)
     const payload = {
       schemaVersion: SCHEMA_VERSION,
-      activeAccountId: next.activeAccountId,
-      accounts: next.accounts.map(account => encodeAccount(account, key))
+      activeAccountId: next.activeAccountId || otherActiveId,
+      accounts: [
+        ...next.accounts.map(account => encodeAccount(account, key)),
+        ...others.filter(item => !next.accounts.some(account => account.id === item.id))
+      ]
     }
     atomicWrite(file, JSON.stringify(payload, null, 2) + '\n')
     cache = parseStore(payload, key)
@@ -358,10 +391,24 @@ function createSharedAccounts(file = sharedAccountsPath()) {
     return current || mostRecent(cache.accounts)
   }
 
+  /** Reads the saved accounts without marking a change made by another app as seen. */
+  function peek() {
+    try { return parseStore(JSON.parse(fs.readFileSync(file, 'utf8')), loadKey(file)) }
+    catch (error) {
+      if (error.code === 'ENOENT') return emptyStore()
+      throw error
+    }
+  }
+
   function mutate(action) {
     return withLock(file, () => {
+      const before = stamp
       readDisk()
-      return action()
+      const missed = stamp !== before
+      const result = action()
+      // This write also picked up a change from another app, so changed() still has to report it.
+      if (missed) stamp = ''
+      return result
     })
   }
 
@@ -376,11 +423,14 @@ function createSharedAccounts(file = sharedAccountsPath()) {
       }
       const accounts = cache.accounts.filter(item => item.id !== nextAccount.id)
       const previous = cache.accounts.find(item => item.id === nextAccount.id)
-      if (previous) nextAccount.addedAt = previous.addedAt
+      if (previous) {
+        nextAccount.addedAt = previous.addedAt
+        nextAccount.saved = previous.saved
+      }
       accounts.push(nextAccount)
       return writeDisk({
         schemaVersion: SCHEMA_VERSION,
-        activeAccountId: activate ? nextAccount.id : (cache.activeAccountId || nextAccount.id),
+        activeAccountId: activate ? nextAccount.id : cache.activeAccountId || (cache.otherActiveId ? null : nextAccount.id),
         accounts
       })
     })
@@ -408,7 +458,7 @@ function createSharedAccounts(file = sharedAccountsPath()) {
   }
 
   function clear() {
-    return mutate(() => writeDisk(emptyStore()))
+    return mutate(() => writeDisk(emptyStore(), emptyStore()))
   }
 
   function changed() {
@@ -419,7 +469,7 @@ function createSharedAccounts(file = sharedAccountsPath()) {
 
   load()
   return {
-    file, load, snapshot, active, upsert, setActive, remove, clear, changed,
+    file, load, peek, snapshot, active, upsert, setActive, remove, clear, changed,
     publicAccounts: () => cache.accounts.map(publicAccount),
     publicActive: () => publicAccount(active())
   }
