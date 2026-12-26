@@ -196,7 +196,7 @@ def run(root, repos_dir):
             if (data.get("version"), data.get("service"), data.get("repo")) != (
                 5, "app-quick-desktop", "blastoinc/app-quick-desktop"
             ):
-                findings["require_spec"].append("Unexpected Quick Desktop service metadata.")
+                findings["require_spec"].append("Unexpected Forge Desktop service metadata.")
         except (ValueError, AttributeError):
             findings["require_spec"].append("A valid spec/service.blastospec is required.")
         if not specs:

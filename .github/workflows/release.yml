@@ -1,4 +1,4 @@
-name: Package Quick Desktop
+name: Package Forge Desktop
 on:
   workflow_dispatch:
     inputs:
@@ -173,7 +173,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Blasto-Quick-${{ matrix.os }}
+          name: Blasto-Forge-${{ matrix.os }}
           if-no-files-found: error
           path: |
             dist/*.dmg

@@ -1,6 +1,6 @@
 {
   "name": "app-quick-desktop",
-  "productName": "Blasto Quick Desktop",
+  "productName": "Blasto Forge Desktop",
   "desktopName": "dev.blasto.quick.desktop",
   "version": "0.1.0",
   "description": "Generate and build small Blasto apps with Blasto Core",

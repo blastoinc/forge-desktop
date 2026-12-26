@@ -1,4 +1,4 @@
-# Quick Desktop contributor rules
+# Forge Desktop contributor rules
 
 Read `spec/service.blastospec` before changing behavior. Update its v5 service contract with changes to screens, Core endpoints, builds or packaging. Keep v1 clients compatible. Use Blasto, Blasto Inc., blastoinc and blasto.dev consistently.
 
