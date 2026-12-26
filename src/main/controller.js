@@ -12,7 +12,7 @@ const labels = Object.fromEntries(Object.entries(TARGETS).map(([id, value]) => [
 const safeErrors = new Set(['invalidProject', 'invalidInput', 'needAuth', 'needGitHub', 'timedOut',
   'checksumFailed', 'invalidArchive', 'generationFailed', 'busy', 'cancelled', 'logoutStorageFailed',
   'reposFailed', 'createRepoFailed', 'githubAuthFailed', 'invalidBlastoUrl', 'connectionFailed',
-  'authFailed', 'accountMissing'])
+  'authFailed', 'accountMissing', 'qrFailed', 'qrExpired', 'qrDenied'])
 
 function publicAccounts(accounts) {
   return (accounts?.publicAccounts?.() || []).map(account => ({
@@ -23,7 +23,7 @@ function publicAccounts(accounts) {
 
 function controller({
   store, github, sso, githubAuth, accounts, languages, appearance, downloads, show, emit, update,
-  request = fetch, restoreSession = () => {}
+  request = fetch, restoreSession = () => {}, qr
 }) {
   let project, builds, active
   const fetching = new Map()
@@ -57,6 +57,7 @@ function controller({
     active?.abort()
     for (const transfer of fetching.values()) transfer.abort()
     githubAuth?.cancel()
+    qr?.cancel()
     active = project = builds = null
     emit({ kind: 'reset' })
   }
@@ -164,14 +165,36 @@ function controller({
     emit({ kind: 'clearBuild' })
     return snapshot()
   }
-  async function signIn(input) {
+  function enteredOrigin(input) {
     const url = typeof input === 'string' ? input : input?.url
     const origin = normalizeBlastoUrl(url)
     if (!origin) throw new Error('invalidBlastoUrl')
     store.setCore(origin)
+    return origin
+  }
+  async function signIn(input) {
+    qr?.cancel()
+    enteredOrigin(input)
     const started = await sso.signIn()
     if (!started) throw new Error('connectionFailed')
     return true
+  }
+  async function startQrSignIn(input) {
+    if (!qr) throw new Error('qrFailed')
+    sso.cancel()
+    const origin = enteredOrigin(input)
+    return qr.start({ mode: 'approve', origin })
+  }
+  async function startQrLink() {
+    if (!qr) throw new Error('qrFailed')
+    if (!sso.signedIn()) throw new Error('needAuth')
+    const origin = store.get().core
+    if (!origin) throw new Error('invalidBlastoUrl')
+    return qr.start({ mode: 'link', origin, access: await sso.token() })
+  }
+  function cancelQr() {
+    qr?.cancel()
+    return snapshot()
   }
   async function switchAccount(input) {
     const id = typeof input === 'string' ? input : input?.id
@@ -183,13 +206,16 @@ function controller({
   }
   function addAccount() {
     sso.cancel()
+    qr?.cancel()
     return snapshot()
   }
   async function signOut() {
+    qr?.cancel()
     try { return await sso.signOut() }
     finally { restoreSession() }
   }
   async function signOutAll() {
+    qr?.cancel()
     const current = sso.signedIn()
     if (current) await sso.signOut()
     accounts?.clear()
@@ -198,7 +224,8 @@ function controller({
   }
   const actions = {
     state: snapshot, save, preferences, models, listRepos, createRepo,
-    signIn, cancelSignIn: () => sso.cancel(), signOut, signOutAll, switchAccount, addAccount,
+    signIn, cancelSignIn: () => { sso.cancel(); qr?.cancel() }, signOut, signOutAll, switchAccount, addAccount,
+    startQrSignIn, startQrLink, cancelQr,
     signInGitHub, cancelGitHubSignIn, signOutGitHub,
     generate: input => generate(input, false), refine: input => generate(input, true),
     build, download: saveBinary, cancel: () => active?.abort(), update: () => update(true)
@@ -209,7 +236,8 @@ function controller({
       return { value: await actions[name](input) }
     } catch (error) {
       const fallback = {
-        signIn: 'authFailed', signOut: 'logoutFailed', signOutAll: 'logoutFailed',
+        signIn: 'authFailed', startQrSignIn: 'qrFailed', startQrLink: 'qrFailed',
+        signOut: 'logoutFailed', signOutAll: 'logoutFailed',
         switchAccount: 'accountMissing', generate: 'generationFailed', refine: 'generationFailed',
         build: 'buildFailed', download: 'downloadFailed', models: 'modelsFailed', save: 'settingsFailed',
         listRepos: 'reposFailed', createRepo: 'createRepoFailed',

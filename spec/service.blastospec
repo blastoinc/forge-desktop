@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "app-quick-desktop",
   "repo": "blastoinc/forge-desktop",
-  "revision": 8,
+  "revision": 9,
   "purpose": "Generate, preview and refine small Blasto command-line tools and local desktop apps with Core. Build on GitHub Actions and save a verified executable for each requested platform.",
   "runtime": ["electron", "node", "github-actions"],
   "compatibility": {
@@ -16,7 +16,7 @@
     ]
   },
   "invariants": [
-    { "id": "desktop", "severity": "must", "rule": "src/renderer/index.html provides a signed-out login card, composer, project preview, refinement, builds, downloads and settings. The login card asks for a self-hosted Blasto URL, remembers the last entered URL, and uses Sign in with Blasto Core as the primary action. Retry appears only after a connection or sign-in error. A signed-in account switcher can change accounts, add another account, sign out, and sign out of all accounts. Settings includes a searchable GitHub repository picker with inline create, a manual owner/name fallback and GitHub sign-in. GitHub sign-out stays available while a GitHub credential is saved, even if that credential cannot build in the selected repository. GitHub sign-in requests time out and can be cancelled. The model is always Auto. The public client stays quick-desktop. Builds always request signing. Use Blasto UI 2.0.0 system, light and dark tokens. Support English and formal Spanish. Exclude U+2014." },
+    { "id": "desktop", "severity": "must", "rule": "src/renderer/index.html provides a signed-out login card, composer, project preview, refinement, builds, downloads and settings. The login card asks for a self-hosted Blasto URL, remembers the last entered URL, and uses Sign in with Blasto Core as the primary action. The login card also offers Sign in with QR code and a collapsed More options username and password form. Retry appears only after a connection or sign-in error. A signed-in account switcher can change accounts, add another account, link a mobile device with a QR code, sign out, and sign out of all accounts. Settings includes a searchable GitHub repository picker with inline create, a manual owner/name fallback and GitHub sign-in. GitHub sign-out stays available while a GitHub credential is saved, even if that credential cannot build in the selected repository. GitHub sign-in requests time out and can be cancelled. The model is always Auto. The public client stays quick-desktop. Builds always request signing. Use Blasto UI 2.0.0 system, light and dark tokens. Support English and formal Spanish. Exclude U+2014." },
     { "id": "isolation", "severity": "must", "rule": "Only the local sandboxed main frame can invoke named actions. Enforce CSP, isolation and web security. Deny navigation, new windows, Node integration and renderer network access." },
     { "id": "routing", "severity": "must", "rule": "Submit kind code with work_type chat for a JSON response without a repository checkout. Read validated worker messages when a terminal result contains only status or metadata. After append, wait for a new answer, a changed project or an intervening active state." },
     { "id": "sources", "severity": "must", "rule": "Require blasto.toml and src/main.blasto. Validate files and parse TOML before dispatch and on the runner. The preview and all implicit or explicit entry points must use src/main.blasto. Only accept additional .blasto modules on safe relative paths, up to 64 files and 45000 bytes of canonical JSON." },
@@ -40,11 +40,13 @@
       "worker_local_rules": ["Keep generated sources in memory until explicitly dispatched. Remove temporary download files on success and error."]
     },
     "auth": {
-      "mechanisms": ["Core public client PKCE S256", "GitHub device flow"],
+      "mechanisms": ["Core public client PKCE S256", "Core QR login v1", "GitHub device flow"],
       "rbac_scopes": ["openid profile email offline_access", "Actions read and write"],
       "mfa_methods": [],
       "invariants": [
         "Pin Core to the user-entered origin. Allow HTTPS, or HTTP only for localhost and 127.0.0.1. Normalize a bare hostname to HTTPS. Use the system browser and a single-use http://127.0.0.1:{port}/auth/callback with state and nonce.",
+        "Keep Sign in with Blasto Core as the primary action and open the entered self-hosted Core URL in the system browser so password managers can match that origin. Any username and password form uses method post, name username with autocomplete username, name password with autocomplete current-password, and a submit button.",
+        "Create a QR login challenge with POST /api/auth/qr/create. Approve mode encodes blasto://qr-login?v=1 with the Core origin, mode approve and the challenge ID. Link mode encodes mode link and the link code. Poll GET /api/auth/qr/status with X-QR-Poll-Token. On approved, save the Core session in shared-accounts.json. Never return the poll token to the renderer.",
         "Do not ship or fall back to a hosted Core URL. Require the self-hosted Blasto URL and keep the public client quick-desktop. Ignore saved custom client values.",
         "Share signed-in Core accounts across Blasto desktop apps in shared-accounts.json. Encrypt access, refresh, ID and session tokens with AES-256-GCM and a shared key file. Restore the active or most recently used account on launch, window focus and file change.",
         "Use safeStorage or memory only for GitHub credentials. Never log or return credentials. Do not send GitHub credentials to artifact redirects."
@@ -65,7 +67,11 @@
         { "method": "POST", "path": "/token" },
         { "method": "POST", "path": "/logout" }
       ],
-      "fallback_behavior": "Keep settings available on failure. Clear the in-memory session and attempt Core logout even if deleting saved credentials fails. Report a deletion failure separately."
+      "optional_endpoints": [
+        { "method": "POST", "path": "/api/auth/qr/create", "required_request_fields": ["mode"] },
+        { "method": "GET", "path": "/api/auth/qr/status" }
+      ],
+      "fallback_behavior": "Keep settings available on failure. Clear the in-memory session and attempt Core logout even if deleting saved credentials fails. Report a deletion failure separately. If QR login is unavailable, keep browser sign-in available."
     },
     {
       "service": "core",

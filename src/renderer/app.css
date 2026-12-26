@@ -62,11 +62,18 @@ header { padding: 0 2.6vw; height: 70px; border-bottom: 1px solid var(--line); b
 .loginCard { width: min(420px, 100%); display: grid; gap: 14px; padding: 32px 28px; border-radius: var(--blasto-radius-card); border: 1px solid var(--blasto-card-line); background: var(--surface); box-shadow: var(--blasto-shadow-card); text-align: center }
 .loginCard img { margin: 0 auto }
 .loginCard h1 { font-size: 24px }
+.loginCard form, #passwordForm, #qrPanel { display: grid; gap: 12px }
 .loginCard label { text-align: left }
 .loginCard label span { display: block; margin-bottom: 6px; font-size: 13px; font-weight: 620 }
 #loginError { color: var(--blasto-danger-text); min-height: 1.2em }
 #loginError:empty { display: none }
-#loginRetry { width: 100% }
+#loginRetry, #loginQr, #passwordSubmit, #qrRefresh, #linkRefresh { width: 100% }
+#moreOptions { text-align: left }
+#moreOptions summary { cursor: pointer; color: var(--accent); font-weight: 600; font-size: 13px }
+.qrImage { width: 220px; height: 220px; margin: 0 auto; background: #fff; border-radius: 12px; padding: 10px }
+#linkDialog { width: min(420px, calc(100vw - 32px)); height: auto; max-height: calc(100vh - 32px); margin: auto; border-radius: 16px; padding: 24px; display: grid; gap: 12px; text-align: center }
+#linkDialog[open] { display: grid }
+#linkStatus:empty, #qrCountdown:empty, #linkCountdown:empty { display: none }
 .divider { width: 1px; height: 24px; background: var(--line); margin: 0 8px }
 .compact { position: relative; color: var(--muted); border-radius: 9px; height: 36px; padding: 0 8px; gap: 5px }
 .compact select, .select select { appearance: none; background: transparent; border: 0; padding: 0; font-size: 13px }
@@ -170,6 +177,7 @@ dialog::backdrop { background: var(--blasto-scrim) }
 @media (max-height: 795px) {
   header { height: 60px }
   dialog { padding: 17px 22px }
+  #linkDialog { padding: 17px 22px }
   #config { gap: 9px }
   #config h3 { padding-top: 9px }
   #config input:not([type=checkbox]) { padding: 7px 10px }

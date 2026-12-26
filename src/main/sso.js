@@ -213,7 +213,18 @@ function ssoManager({ settings, language, theme, request, open, vault, done, end
     if (!usable(session)) session = null
     return !!active()
   }
-  return { signIn, signOut, token, forget, cancel, reload, signedIn: () => !!active(), session: () => session }
+  function adopt(next) {
+    cancel()
+    if (!usable(next)) throw new Error('authFailed')
+    save({
+      issuer: next.issuer, clientId: next.clientId, tokenUrl: next.tokenUrl, logoutUrl: next.logoutUrl,
+      sub: next.sub, access: next.access, refresh: next.refresh ?? null, idToken: next.idToken || '',
+      expires: next.expires, email: next.email || '', displayName: next.displayName || next.email || next.sub,
+      avatarUrl: next.avatarUrl || '', sessionCookie: next.sessionCookie || null
+    })
+    return true
+  }
+  return { signIn, signOut, token, forget, cancel, reload, adopt, signedIn: () => !!active(), session: () => session }
 }
 
 module.exports = { createRequest, discoverCore, pkce, idClaims, ssoManager }

@@ -218,6 +218,7 @@ function sessionFromAccount(account, clientId) {
     access: account.tokens.accessToken,
     refresh: account.tokens.refreshToken || null,
     idToken: account.tokens.idToken || '',
+    sessionCookie: account.tokens.sessionCookie || null,
     expires: expiresAtMs(account.tokens.expiresAt),
     email: account.email,
     displayName: account.displayName,
@@ -244,6 +245,7 @@ function accountFromSession(session, previous) {
       accessToken: session.access,
       refreshToken: session.refresh || null,
       idToken: session.idToken || null,
+      sessionCookie: session.sessionCookie || previous?.tokens?.sessionCookie || null,
       expiresAt: new Date(session.expires || Date.now()).toISOString()
     },
     addedAt: previous?.addedAt,

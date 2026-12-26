@@ -8,6 +8,7 @@ const { preferences, guard, trustedSender, githubDevice } = require('./security'
 const { createStore, createVault } = require('./store')
 const { createSharedAccounts, createAccountVault, sharedAccountsPath, sharedDir } = require('./shared-accounts')
 const { createRequest, ssoManager } = require('./sso')
+const { qrAuth } = require('./qr-auth')
 const { githubAuthManager } = require('./github-auth')
 const { controller } = require('./controller')
 const { updates } = require('./updater')
@@ -54,6 +55,10 @@ function start() {
     },
     ended() { client.reset() }
   })
+  const qr = qrAuth({
+    settings: store.get, sso, restoreSession, emit,
+    request: (...args) => fetch(...args)
+  })
   let activeId = null
   function restoreSession() {
     accounts.load()
@@ -80,7 +85,7 @@ function start() {
     }
   })
   client = controller({
-    store, sso, github, githubAuth, accounts, languages, appearance, restoreSession,
+    store, sso, qr, github, githubAuth, accounts, languages, appearance, restoreSession,
     downloads: app.getPath('downloads'), show: file => shell.showItemInFolder(file), emit, update
   })
   for (const name of client.channels) {
@@ -108,7 +113,7 @@ function start() {
         emit({ kind: 'accounts' })
       }
     })
-    window.on('closed', () => { window = null; sso.cancel(); githubAuth.cancel(); client.reset() })
+    window.on('closed', () => { window = null; sso.cancel(); qr.cancel(); githubAuth.cancel(); client.reset() })
     window.loadURL(page)
   }
   createWindow()
@@ -120,7 +125,7 @@ function start() {
     })
   } catch {}
   app.on('activate', () => { if (!window) createWindow() })
-  app.on('before-quit', () => { sso.cancel(); githubAuth.cancel() })
+  app.on('before-quit', () => { sso.cancel(); qr.cancel(); githubAuth.cancel() })
 }
 
 // Keep the storage identity from before the Blasto Forge rename. macOS Keychain and Linux secret

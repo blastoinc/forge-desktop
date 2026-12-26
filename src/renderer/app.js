@@ -4,6 +4,7 @@ const $ = id => document.getElementById(id)
 const api = window.quick
 const results = new Map()
 let state, project, activity, toastTimer, loggingIn = false, addingAccount = false, loginFailed = false
+let qrChallenge = null, qrMode = null, qrTick = null, qrBusy = false
 let repos = [], repoSource = 'none', repoRequest = 0, repoIndex = -1
 let settingsSession = 0, creatingRepo = false
 const selected = () => [...$('targets').querySelectorAll('input:checked')].map(el => el.value)
@@ -114,17 +115,87 @@ function renderAccounts() {
   $('signOutAll').hidden = (state.accounts || []).length < 2
 }
 
+function drawQr(svg, challenge) {
+  const ns = 'http://www.w3.org/2000/svg'
+  svg.replaceChildren()
+  if (!challenge?.rows?.length) return
+  const size = challenge.size
+  const quiet = 4
+  const dim = size + quiet * 2
+  svg.setAttribute('viewBox', '0 0 ' + dim + ' ' + dim)
+  const background = document.createElementNS(ns, 'rect')
+  background.setAttribute('width', dim)
+  background.setAttribute('height', dim)
+  background.setAttribute('fill', '#fff')
+  svg.append(background)
+  for (let y = 0; y < size; y++) {
+    const row = challenge.rows[y] || ''
+    for (let x = 0; x < size; x++) {
+      if (row[x] !== '1') continue
+      const cell = document.createElementNS(ns, 'rect')
+      cell.setAttribute('x', x + quiet)
+      cell.setAttribute('y', y + quiet)
+      cell.setAttribute('width', '1')
+      cell.setAttribute('height', '1')
+      cell.setAttribute('fill', '#111')
+      svg.append(cell)
+    }
+  }
+}
+
+function countdownText(expiresAt) {
+  const seconds = Math.max(0, Math.ceil(((expiresAt || 0) - Date.now()) / 1000))
+  const locale = state.language === 'es' ? 'es-ES' : 'en-US'
+  return t('qrExpires', { seconds: new Intl.NumberFormat(locale).format(seconds) })
+}
+
+function stopQrTick() {
+  clearInterval(qrTick)
+  qrTick = null
+}
+
+function startQrTick() {
+  stopQrTick()
+  const paint = () => {
+    if (!qrChallenge) return stopQrTick()
+    const text = countdownText(qrChallenge.expiresAt)
+    if (qrMode === 'approve') $('qrCountdown').textContent = text
+    if (qrMode === 'link') $('linkCountdown').textContent = text
+  }
+  paint()
+  qrTick = setInterval(paint, 1000)
+}
+
+function clearQr() {
+  qrChallenge = null
+  qrMode = null
+  qrBusy = false
+  stopQrTick()
+  $('qrPanel').hidden = true
+  $('qrCountdown').textContent = ''
+  $('linkCountdown').textContent = ''
+  $('linkStatus').textContent = ''
+  if ($('linkDialog').open) $('linkDialog').close()
+}
+
 function renderLogin() {
   const show = !state.signedIn || addingAccount
   $('login').hidden = !show
   document.querySelector('main').hidden = show
   if (!$('blastoUrl').value) $('blastoUrl').value = state.lastBlastoUrl || ''
-  $('loginSubmit').disabled = loggingIn
+  const waiting = loggingIn || qrBusy || (qrMode === 'approve' && !!qrChallenge)
+  $('loginSubmit').disabled = waiting
   $('loginSubmit').querySelector('span').textContent = t(loggingIn ? 'signingIn' : 'signInCore')
+  $('loginQr').disabled = waiting
+  $('passwordSubmit').disabled = waiting
   $('loginCancel').hidden = !loggingIn
-  $('loginRetry').hidden = !loginFailed || loggingIn
-  $('loginBack').hidden = !addingAccount || loggingIn
+  $('loginRetry').hidden = !loginFailed || waiting
+  $('loginBack').hidden = !addingAccount || waiting
   $('loginError').textContent = loginFailed ? t(loginFailed) : ''
+  $('qrPanel').hidden = !(qrMode === 'approve' && qrChallenge)
+  $('loginForm').hidden = qrMode === 'approve' && !!qrChallenge
+  $('loginQr').hidden = qrMode === 'approve' && !!qrChallenge
+  $('moreOptions').hidden = qrMode === 'approve' && !!qrChallenge
 }
 
 function renderState(next) {
@@ -357,6 +428,7 @@ $('language').onchange = $('theme').onchange = async () => {
 async function startSignIn() {
   loginFailed = false
   loggingIn = true
+  clearQr()
   updateButtons()
   try {
     if (!await call('signIn', { url: $('blastoUrl').value })) throw new Error('authFailed')
@@ -366,7 +438,44 @@ async function startSignIn() {
     updateButtons()
   }
 }
+async function startQr(mode) {
+  loginFailed = false
+  qrBusy = true
+  updateButtons()
+  try {
+    const challenge = mode === 'link'
+      ? await call('startQrLink')
+      : await call('startQrSignIn', { url: $('blastoUrl').value })
+    qrChallenge = challenge
+    qrMode = mode
+    if (mode === 'approve') drawQr($('qrImage'), challenge)
+    else {
+      drawQr($('linkQr'), challenge)
+      $('linkStatus').textContent = t('qrLinkWaiting')
+      if (!$('linkDialog').open) $('linkDialog').showModal()
+    }
+    startQrTick()
+  } catch (error) {
+    loginFailed = errorKey(error) === 'invalidInput' ? 'invalidBlastoUrl' : errorKey(error)
+    if (mode === 'link') notify(errorKey(error) === 'invalidInput' ? 'qrFailed' : errorKey(error))
+  } finally {
+    qrBusy = false
+    updateButtons()
+  }
+}
 $('loginForm').onsubmit = event => { event.preventDefault(); startSignIn() }
+$('passwordForm').onsubmit = event => {
+  event.preventDefault()
+  $('password').value = ''
+  startSignIn()
+}
+$('loginQr').onclick = () => startQr('approve')
+$('qrRefresh').onclick = () => startQr('approve')
+$('qrCancel').onclick = async () => {
+  await call('cancelQr')
+  clearQr()
+  updateButtons()
+}
 $('loginRetry').onclick = startSignIn
 $('loginCancel').onclick = async () => {
   await call('cancelSignIn')
@@ -386,10 +495,20 @@ $('addAccount').onclick = async () => {
   closeAccountMenu()
   addingAccount = true
   loginFailed = false
+  clearQr()
   $('blastoUrl').value = state.lastBlastoUrl || ''
   await call('addAccount')
   updateButtons()
   $('blastoUrl').focus()
+}
+$('linkDevice').onclick = () => {
+  closeAccountMenu()
+  startQr('link')
+}
+$('linkRefresh').onclick = () => startQr('link')
+$('linkClose').onclick = async () => {
+  await call('cancelQr')
+  clearQr()
 }
 $('signOut').onclick = async () => {
   closeAccountMenu()
@@ -522,7 +641,26 @@ api.subscribe(data => {
       loggingIn = false
       addingAccount = false
       loginFailed = data.ok ? false : 'authFailed'
+      if (data.ok) clearQr()
       refresh()
+      break
+    case 'qr':
+      if (data.status === 'pending' || data.status === 'cancelled') break
+      if (data.status === 'linked') {
+        $('linkStatus').textContent = t('qrLinked')
+        qrChallenge = null
+        stopQrTick()
+        break
+      }
+      if (data.mode === 'approve') {
+        loginFailed = data.status === 'expired' ? 'qrExpired' : data.status === 'denied' ? 'qrDenied' : 'qrFailed'
+        clearQr()
+        updateButtons()
+      } else if ($('linkDialog').open) {
+        $('linkStatus').textContent = t(data.status === 'expired' ? 'qrExpired' : data.status === 'denied' ? 'qrDenied' : 'qrFailed')
+        qrChallenge = null
+        stopQrTick()
+      }
       break
     case 'accounts':
       refresh()
