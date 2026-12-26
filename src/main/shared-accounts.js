@@ -292,6 +292,13 @@ function accountFromSession(session, previous) {
   }
 }
 
+/** The saved account that a session came from. A session from a new sign-in has no account ID yet. */
+function accountOf(session, list) {
+  const known = list.filter(account => account.coreUrl === session.issuer)
+  if (session.accountId) return known.find(account => account.id === session.accountId)
+  return known.find(account => account.sub === session.sub || (!!session.email && account.email === session.email))
+}
+
 function createAccountVault(accounts, clientId) {
   return {
     read() {
@@ -302,9 +309,7 @@ function createAccountVault(accounts, clientId) {
     /** Tokens saved for this session by another Blasto app, undefined while there are none, null without the account. */
     newer(session) {
       try {
-        accounts.load()
-        const account = accounts.snapshot().accounts.find(item => item.coreUrl === session.issuer &&
-          (session.accountId ? item.id === session.accountId : item.sub === session.sub || (!!session.email && item.email === session.email)))
+        const account = accountOf(session, accounts.peek().accounts)
         if (!account) return null
         const next = sessionFromAccount(account, session.clientId)
         if (!next?.refresh || next.refresh === session.refresh || !(next.expires > session.expires)) return undefined
@@ -312,9 +317,10 @@ function createAccountVault(accounts, clientId) {
         return { access, refresh, idToken, expires, clientId: owner }
       } catch { return undefined }
     },
-    save(session) {
+    save(session, { ended, renewed = false } = {}) {
       if (!session) {
-        const current = accounts.active()
+        // Another app may have made a different account active, so remove the one that this session used.
+        const current = ended ? accountOf(ended, accounts.peek().accounts) : accounts.active()
         if (current) accounts.remove(current.id)
         return
       }
@@ -322,7 +328,8 @@ function createAccountVault(accounts, clientId) {
       const previous = known.find(account => account.id === session.accountId) ||
         known.find(account => account.sub === session.sub || account.email === session.email)
       const next = accountFromSession(session, previous)
-      if (next) accounts.upsert(next, { activate: true })
+      // Renewing in the background must not undo an account switch made in another app.
+      if (next) accounts.upsert(next, { activate: !renewed })
     },
     secure: () => true
   }
@@ -384,10 +391,24 @@ function createSharedAccounts(file = sharedAccountsPath()) {
     return current || mostRecent(cache.accounts)
   }
 
+  /** Reads the saved accounts without marking a change made by another app as seen. */
+  function peek() {
+    try { return parseStore(JSON.parse(fs.readFileSync(file, 'utf8')), loadKey(file)) }
+    catch (error) {
+      if (error.code === 'ENOENT') return emptyStore()
+      throw error
+    }
+  }
+
   function mutate(action) {
     return withLock(file, () => {
+      const before = stamp
       readDisk()
-      return action()
+      const missed = stamp !== before
+      const result = action()
+      // This write also picked up a change from another app, so changed() still has to report it.
+      if (missed) stamp = ''
+      return result
     })
   }
 
@@ -409,7 +430,7 @@ function createSharedAccounts(file = sharedAccountsPath()) {
       accounts.push(nextAccount)
       return writeDisk({
         schemaVersion: SCHEMA_VERSION,
-        activeAccountId: activate ? nextAccount.id : (cache.activeAccountId || nextAccount.id),
+        activeAccountId: activate ? nextAccount.id : cache.activeAccountId || (cache.otherActiveId ? null : nextAccount.id),
         accounts
       })
     })
@@ -448,7 +469,7 @@ function createSharedAccounts(file = sharedAccountsPath()) {
 
   load()
   return {
-    file, load, snapshot, active, upsert, setActive, remove, clear, changed,
+    file, load, peek, snapshot, active, upsert, setActive, remove, clear, changed,
     publicAccounts: () => cache.accounts.map(publicAccount),
     publicActive: () => publicAccount(active())
   }

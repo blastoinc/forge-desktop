@@ -104,9 +104,10 @@ function ssoManager({ settings, language, theme, request, open, vault, done, end
   }
   if (!usable(session)) session = null
 
-  function save(next) {
+  function save(next, renewed = false) {
+    const last = next ? null : session
     session = next
-    try { vault.save(next) }
+    try { vault.save(next, { ended: last, renewed }) }
     finally { if (!next) ended() }
   }
   function cancel() {
@@ -171,7 +172,8 @@ function ssoManager({ settings, language, theme, request, open, vault, done, end
     const tokens = vault.newer?.(active)
     if (!tokens) return null
     session = { ...active, ...tokens }
-    vault.save(session)
+    // A renewal that is already running continues with these tokens, so callers must keep sharing it.
+    if (refreshing?.session === active) refreshing.session = session
     return session
   }
 
@@ -196,7 +198,7 @@ function ssoManager({ settings, language, theme, request, open, vault, done, end
     try {
       const next = await exchange(request, previous, { grant_type: 'refresh_token', refresh_token: previous.refresh })
       if (session !== previous || !active()) return null
-      save(next)
+      save(next, true)
       return next.access
     } catch (error) {
       if (session !== previous || !active()) return null
@@ -217,10 +219,10 @@ function ssoManager({ settings, language, theme, request, open, vault, done, end
     }
     // Core refresh tokens are single use. Share one renewal across concurrent requests.
     if (refreshing?.session !== session) {
-      const previous = session
-      refreshing = { session, promise: refresh(session).finally(() => {
-        if (refreshing?.session === previous) refreshing = null
-      }) }
+      const renewal = refreshing = { session }
+      renewal.promise = refresh(session).finally(() => {
+        if (refreshing === renewal) refreshing = null
+      })
     }
     return refreshing.promise
   }
