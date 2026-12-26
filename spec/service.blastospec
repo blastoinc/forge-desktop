@@ -2,7 +2,7 @@
   "version": 5,
   "kind": "service",
   "service": "app-quick-desktop",
-  "repo": "blastoinc/app-quick-desktop",
+  "repo": "blastoinc/forge-desktop",
   "revision": 6,
   "purpose": "Generate, preview and refine small Blasto command-line tools and local desktop apps with Core. Build on GitHub Actions and save a verified executable for each requested platform.",
   "runtime": ["electron", "node", "github-actions"],

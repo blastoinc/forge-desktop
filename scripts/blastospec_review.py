@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Daily BlastoSpec review for blastoinc/app-quick-desktop.
+"""Daily BlastoSpec review for blastoinc/forge-desktop.
 
 Runs the BlastoSpec coverage check. When the specs drift from the code and
 scheduled_review is not off, it opens a pull request with the drift report.
@@ -85,7 +85,7 @@ def detect(remote):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", default=".")
-    parser.add_argument("--repo", default=os.environ.get("BLASTOSPEC_REPO", "blastoinc/app-quick-desktop"))
+    parser.add_argument("--repo", default=os.environ.get("BLASTOSPEC_REPO", "blastoinc/forge-desktop"))
     parser.add_argument("--provider", default="")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()

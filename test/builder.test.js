@@ -4,7 +4,7 @@ const { builder, parseManifest, jobPhase } = require('../src/main/builder')
 const { decodePayload } = require('../src/shared/project')
 const { manifest, project, options, windows, mac, linux, token, archive } = require('./fixtures')
 
-const repo = 'blastoinc/app-quick-desktop'
+const repo = 'blastoinc/forge-desktop'
 const base = 'https://api.github.com/repos/' + repo + '/actions'
 const pause = async () => {}
 

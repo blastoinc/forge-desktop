@@ -44,5 +44,5 @@ linux:
 publish:
   provider: github
   owner: blastoinc
-  repo: app-quick-desktop
+  repo: forge-desktop
   releaseType: draft

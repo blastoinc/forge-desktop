@@ -4,7 +4,7 @@ const { PREFERENCES } = require('../shared/theme')
 
 const defaults = {
   core: 'https://core.blasto.dev', clientId: 'quick-desktop',
-  repo: 'blastoinc/app-quick-desktop', theme: 'system', language: 'auto'
+  repo: 'blastoinc/forge-desktop', theme: 'system', language: 'auto'
 }
 
 function validRepo(value) {

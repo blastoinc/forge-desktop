@@ -9,7 +9,7 @@ const { filterRepos, normalizeRepos, createInput } = require('../src/shared/repo
 const { temp, token } = require('./fixtures')
 
 const repos = [
-  { full_name: 'blastoinc/app-quick-desktop', private: true },
+  { full_name: 'blastoinc/forge-desktop', private: true },
   { full_name: 'blastoinc/core', private: true },
   { full_name: 'octocat/hello', private: false }
 ]
@@ -67,7 +67,7 @@ test('Core listing and create use the signed-in session and never echo credentia
     assert.ok(url.startsWith(defaults.core + '/api/github/repos'))
     if (!init.method) {
       return Response.json([
-        { full_name: 'blastoinc/app-quick-desktop', private: true, html_url: 'https://github.com/blastoinc/app-quick-desktop' }
+        { full_name: 'blastoinc/forge-desktop', private: true, html_url: 'https://github.com/blastoinc/forge-desktop' }
       ])
     }
     assert.equal(init.method, 'POST')
@@ -75,7 +75,7 @@ test('Core listing and create use the signed-in session and never echo credentia
     return Response.json({ repo: { full_name: 'blastoinc/demo', private: true } })
   }
   const listed = await listCoreRepos(defaults.core, access, request)
-  assert.deepEqual(listed, [{ full_name: 'blastoinc/app-quick-desktop', private: true }])
+  assert.deepEqual(listed, [{ full_name: 'blastoinc/forge-desktop', private: true }])
   assert.deepEqual(await createCoreRepo({ name: 'demo', org: 'blastoinc', private: true }, defaults.core, access, request), {
     full_name: 'blastoinc/demo', private: true
   })
