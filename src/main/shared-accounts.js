@@ -7,6 +7,10 @@ const SCHEMA_VERSION = 1
 const TOKEN_FIELDS = ['accessToken', 'refreshToken', 'idToken', 'sessionCookie']
 const PREFIX = 'enc:v1:'
 
+function pathFor(platform) {
+  return platform === 'win32' ? path.win32 : path.posix
+}
+
 function sharedAccountsPath({
   env = process.env, platform = process.platform, homedir = os.homedir()
 } = {}) {
@@ -15,15 +19,16 @@ function sharedAccountsPath({
     const value = override.trim()
     return value.endsWith('.json') ? value : path.join(value, 'shared-accounts.json')
   }
+  const join = pathFor(platform).join
   if (platform === 'darwin') {
-    return path.join(homedir, 'Library', 'Application Support', 'Blasto', 'shared-accounts.json')
+    return join(homedir, 'Library', 'Application Support', 'Blasto', 'shared-accounts.json')
   }
   if (platform === 'win32') {
-    const root = env.APPDATA || path.join(homedir, 'AppData', 'Roaming')
-    return path.join(root, 'Blasto', 'shared-accounts.json')
+    const root = env.APPDATA || join(homedir, 'AppData', 'Roaming')
+    return join(root, 'Blasto', 'shared-accounts.json')
   }
-  const root = env.XDG_CONFIG_HOME || path.join(homedir, '.config')
-  return path.join(root, 'Blasto', 'shared-accounts.json')
+  const root = env.XDG_CONFIG_HOME || join(homedir, '.config')
+  return join(root, 'Blasto', 'shared-accounts.json')
 }
 
 function sharedDir(file) {

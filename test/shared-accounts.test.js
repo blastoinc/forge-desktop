@@ -12,19 +12,25 @@ const { temp } = require('./fixtures')
 test('shared account paths follow the OS Blasto directory and the test override', () => {
   assert.equal(sharedAccountsPath({
     platform: 'darwin', homedir: '/Users/chris', env: {}
-  }), path.join('/Users/chris', 'Library', 'Application Support', 'Blasto', 'shared-accounts.json'))
+  }), path.posix.join('/Users/chris', 'Library', 'Application Support', 'Blasto', 'shared-accounts.json'))
   assert.equal(sharedAccountsPath({
     platform: 'win32', homedir: 'C:\\Users\\chris', env: { APPDATA: 'C:\\Users\\chris\\AppData\\Roaming' }
-  }), path.join('C:\\Users\\chris\\AppData\\Roaming', 'Blasto', 'shared-accounts.json'))
+  }), path.win32.join('C:\\Users\\chris\\AppData\\Roaming', 'Blasto', 'shared-accounts.json'))
+  assert.equal(sharedAccountsPath({
+    platform: 'win32', homedir: 'C:\\Users\\chris', env: {}
+  }), path.win32.join('C:\\Users\\chris', 'AppData', 'Roaming', 'Blasto', 'shared-accounts.json'))
   assert.equal(sharedAccountsPath({
     platform: 'linux', homedir: '/home/chris', env: {}
-  }), path.join('/home/chris', '.config', 'Blasto', 'shared-accounts.json'))
+  }), path.posix.join('/home/chris', '.config', 'Blasto', 'shared-accounts.json'))
   assert.equal(sharedAccountsPath({
     platform: 'linux', homedir: '/home/chris', env: { XDG_CONFIG_HOME: '/tmp/xdg' }
-  }), path.join('/tmp/xdg', 'Blasto', 'shared-accounts.json'))
+  }), path.posix.join('/tmp/xdg', 'Blasto', 'shared-accounts.json'))
   assert.equal(sharedAccountsPath({
     env: { BLASTO_SHARED_ACCOUNTS_PATH: '/tmp/custom/shared-accounts.json' }
   }), '/tmp/custom/shared-accounts.json')
+  assert.equal(sharedAccountsPath({
+    env: { BLASTO_SHARED_ACCOUNTS_PATH: path.join('/tmp/custom') }
+  }), path.join('/tmp/custom', 'shared-accounts.json'))
 })
 
 test('Blasto URLs normalize bare hosts to HTTPS and allow local HTTP', () => {
@@ -63,7 +69,11 @@ test('shared accounts encrypt tokens, keep private modes and restore the active 
   assert.equal(parsed.activeAccountId, 'https://core.example|chris@example.com')
   assert.equal(parsed.accounts[0].tokens.accessToken.startsWith('enc:v1:'), true)
   assert.ok(!disk.includes(access) && !disk.includes(refresh) && !disk.includes('id-token-value'))
-  if (process.platform !== 'win32') {
+  if (process.platform === 'win32') {
+    assert.equal(fs.existsSync(path.dirname(file)), true)
+    assert.equal(fs.existsSync(file), true)
+    assert.equal(fs.existsSync(keyPath(file)), true)
+  } else {
     assert.equal(fs.statSync(path.dirname(file)).mode & 0o777, 0o700)
     assert.equal(fs.statSync(file).mode & 0o777, 0o600)
     assert.equal(fs.statSync(keyPath(file)).mode & 0o777, 0o600)
