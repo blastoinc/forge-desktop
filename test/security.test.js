@@ -124,7 +124,11 @@ test('main keeps a repository-bound GitHub credential scoped, filters errors and
   assert.equal((await client.invoke('toString')).error, 'invalidInput')
   const moved = await client.invoke('save', { repo: 'new/other' })
   assert.equal(moved.value.hasToken, false)
+  assert.equal(moved.value.hasGitHub, true)
   assert.deepEqual(saved, { repo: defaults.repo, token })
+  const cleared = await client.invoke('signOutGitHub')
+  assert.equal(cleared.value.hasGitHub, false)
+  assert.equal(saved, null)
 })
 
 test('a saved former default repository loads as the renamed one and other repositories stay unchanged', t => {
@@ -172,6 +176,7 @@ test('a GitHub token saved under the former default repository works only for th
   assert.deepEqual(upgraded.saved(), { repo: former, token })
   const moved = await upgraded.client.invoke('save', { repo: 'new/other' })
   assert.equal(moved.value.hasToken, false)
+  assert.equal(moved.value.hasGitHub, true)
   assert.deepEqual(upgraded.saved(), { repo: former, token })
 })
 

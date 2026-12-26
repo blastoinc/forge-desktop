@@ -47,6 +47,7 @@ test('GitHub sign-in uses Core, opens only the device page and stores the token'
       if (url === defaults.core + '/api/connectors/oauth/github/start') {
         assert.equal(init.method, 'POST')
         assert.equal(init.headers.Authorization, 'Bearer ' + access)
+        assert.ok(init.signal)
         return { ok: true, status: 200, headers: headers(), json: async () => ({ authorize_url: authorize, state: 's' }) }
       }
       if (url === 'https://github.com/login/device/code') {
@@ -69,7 +70,7 @@ test('GitHub sign-in uses Core, opens only the device page and stores the token'
   for (let i = 0; i < 20 && !saved; i++) await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual(saved, { token })
   assert.equal(auth.pending(), false)
-  assert.deepEqual(events, [{ kind: 'github', ok: true }])
+  assert.deepEqual(events, [{ kind: 'github' }, { kind: 'github', ok: true }])
   assert.ok(!JSON.stringify(events).includes(token))
   assert.ok(calls.some(call => call[0].endsWith('/api/connectors/oauth/github/start')))
 })
@@ -156,4 +157,45 @@ test('GitHub sign-in refuses a missing Core session, a bad device page and cance
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(pending.pending(), false)
   assert.ok(polls <= 1)
+})
+
+test('GitHub sign-in times out a stalled request and still honors cancel', async () => {
+  const hang = (url, init) => new Promise((_, reject) => {
+    const fail = () => {
+      const error = new Error('aborted')
+      error.name = 'AbortError'
+      reject(error)
+    }
+    if (init.signal.aborted) fail()
+    else init.signal.addEventListener('abort', fail)
+  })
+  const keep = setTimeout(() => {}, 1000)
+  try {
+    const stalled = githubAuthManager({
+      settings: () => defaults,
+      sso: { signedIn: () => true, token: async () => access },
+      vault: { save() { assert.fail('No token expected') } },
+      open: async () => {},
+      timeout: 20,
+      request: hang
+    })
+    await assert.rejects(stalled.signIn(), /timedOut/)
+    assert.equal(stalled.pending(), false)
+
+    const pending = githubAuthManager({
+      settings: () => defaults,
+      sso: { signedIn: () => true, token: async () => access },
+      vault: { save() { assert.fail('No token expected') } },
+      open: async () => {},
+      timeout: 5000,
+      request: hang
+    })
+    const started = pending.signIn()
+    await new Promise(resolve => setImmediate(resolve))
+    pending.cancel()
+    await assert.rejects(started, error => error.name === 'AbortError' && error.message === 'cancelled')
+    assert.equal(pending.pending(), false)
+  } finally {
+    clearTimeout(keep)
+  }
 })

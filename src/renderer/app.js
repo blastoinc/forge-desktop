@@ -52,12 +52,13 @@ function updateButtons() {
   $('refine').disabled ||= !targets.length
   $('buildHint').textContent = t(!project ? 'beforeBuild' : !state.hasToken ? 'needGitHub' : 'buildHint', { repo: state.repo })
   if ($('githubAuth')) {
-    $('githubAuth').hidden = !!state.hasToken || !!state.githubSigningIn
+    $('githubAuth').hidden = !!state.hasGitHub || !!state.githubSigningIn
     $('githubAuth').disabled = waiting
     $('githubCancel').hidden = !state.githubSigningIn
-    $('githubOut').hidden = !state.hasToken || !!state.githubSigningIn
+    $('githubOut').hidden = !state.hasGitHub || !!state.githubSigningIn
     $('githubOut').disabled = waiting
-    $('githubStatus').textContent = t(state.githubSigningIn ? 'githubSigningIn' : state.hasToken ? 'githubConnected' : 'needGitHub')
+    $('githubStatus').textContent = t(state.githubSigningIn ? 'githubSigningIn' :
+      state.hasToken ? 'githubConnected' : state.hasGitHub ? 'githubOtherRepo' : 'needGitHub')
     $('githubCode').hidden = !state.githubUserCode
     $('githubCode').textContent = state.githubUserCode ? t('githubCode', { code: state.githubUserCode }) : ''
   }
@@ -266,7 +267,9 @@ $('githubAuth').onclick = async () => {
   $('configError').textContent = ''
   try {
     if (!state.signedIn) throw new Error('needAuth')
-    await call('signInGitHub')
+    const started = call('signInGitHub')
+    renderState({ ...state, githubSigningIn: true, githubUserCode: null })
+    await started
     renderState(await call('state'))
   } catch (error) { $('configError').textContent = t(errorKey(error)) }
 }

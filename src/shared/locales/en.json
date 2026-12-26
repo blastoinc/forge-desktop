@@ -50,6 +50,7 @@
   "createRepoFailed": "Could not create the repository. Check the name, organization and permissions.",
   "signInGitHub": "Sign in to GitHub",
   "githubConnected": "GitHub connected",
+  "githubOtherRepo": "GitHub is signed in for another repository.",
   "githubSigningIn": "Continue in your browser",
   "githubCode": "Enter this code on GitHub: {{code}}",
   "cancelGitHubSignIn": "Cancel GitHub sign-in",

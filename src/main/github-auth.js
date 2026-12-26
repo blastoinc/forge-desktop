@@ -7,6 +7,16 @@ const DEVICE_CODE = 'https://github.com/login/device/code'
 const TOKEN_URL = 'https://github.com/login/oauth/access_token'
 const START = '/api/connectors/oauth/github/start'
 const flowTimeout = 600000
+const requestTimeout = 30000
+
+function withTimeout(signal, ms = requestTimeout) {
+  const timeout = AbortSignal.timeout(ms)
+  return signal ? AbortSignal.any([signal, timeout]) : timeout
+}
+
+function userCancelled(signal) {
+  return !!signal?.aborted
+}
 
 function clientIdFrom(value) {
   try {
@@ -35,7 +45,7 @@ function startPayload(data) {
 async function readJson(request, url, options = {}) {
   const response = await request(url, {
     cache: 'no-store', credentials: 'omit', redirect: options.redirect || 'error',
-    signal: options.signal || AbortSignal.timeout(30000),
+    signal: withTimeout(options.signal, options.timeout),
     method: options.method, headers: options.headers, body: options.body
   })
   const location = response.headers?.get?.('location') || response.headers?.get?.('Location') || null
@@ -44,15 +54,15 @@ async function readJson(request, url, options = {}) {
   return { ok: response.ok, status: response.status, data, location }
 }
 
-async function form(request, url, fields, signal) {
+async function form(request, url, fields, signal, timeout) {
   return readJson(request, url, {
-    method: 'POST', signal,
+    method: 'POST', signal, timeout,
     headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams(fields).toString()
   })
 }
 
-function githubAuthManager({ settings, sso, vault, open, emit = () => {}, request = fetch, pause = wait }) {
+function githubAuthManager({ settings, sso, vault, open, emit = () => {}, request = fetch, pause = wait, timeout = requestTimeout }) {
   let flow
 
   function cancel() {
@@ -66,7 +76,7 @@ function githubAuthManager({ settings, sso, vault, open, emit = () => {}, reques
     const access = await sso.token()
     if (!access || !sso.signedIn()) throw new Error('needAuth')
     const started = await readJson(request, origin + START, {
-      method: 'POST', signal,
+      method: 'POST', signal, timeout,
       headers: { Accept: 'application/json', Authorization: 'Bearer ' + access, 'Content-Type': 'application/json' },
       body: '{}'
     })
@@ -75,7 +85,7 @@ function githubAuthManager({ settings, sso, vault, open, emit = () => {}, reques
     let authorize = payload.authorize_url
     let id = clientIdFrom(authorize)
     if (!id && brokerStart(authorize)) {
-      const hop = await readJson(request, authorize, { redirect: 'manual', signal, headers: { Accept: 'application/json' } })
+      const hop = await readJson(request, authorize, { redirect: 'manual', signal, timeout, headers: { Accept: 'application/json' } })
       authorize = hop.location
       id = clientIdFrom(authorize)
     }
@@ -89,10 +99,23 @@ function githubAuthManager({ settings, sso, vault, open, emit = () => {}, reques
     while (Date.now() < deadline) {
       await pause(interval, undefined, { signal })
       if (flow !== attempt) return null
-      const result = await form(request, TOKEN_URL, {
-        client_id: attempt.clientId, device_code: device.device_code,
-        grant_type: 'urn:ietf:params:oauth:grant-type:device_code'
-      }, signal)
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) throw new Error('timedOut')
+      let result
+      try {
+        result = await readJson(request, TOKEN_URL, {
+          method: 'POST', signal, timeout: Math.min(timeout, remaining),
+          headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({
+            client_id: attempt.clientId, device_code: device.device_code,
+            grant_type: 'urn:ietf:params:oauth:grant-type:device_code'
+          }).toString()
+        })
+      } catch (error) {
+        if (userCancelled(signal)) throw error
+        if (error.name === 'AbortError' || error.name === 'TimeoutError') throw new Error('timedOut')
+        throw error
+      }
       const token = result.data?.access_token
       if (validToken(token)) return token
       const error = result.data?.error
@@ -116,7 +139,7 @@ function githubAuthManager({ settings, sso, vault, open, emit = () => {}, reques
     } catch (error) {
       if (flow !== attempt) return
       flow = null
-      if (error.name !== 'AbortError') emit({ kind: 'github', ok: false })
+      emit({ kind: 'github', ok: false })
     }
   }
 
@@ -124,10 +147,11 @@ function githubAuthManager({ settings, sso, vault, open, emit = () => {}, reques
     cancel()
     if (!sso.signedIn()) throw new Error('needAuth')
     const attempt = flow = { abort: new AbortController(), userCode: null, clientId: null, device: null }
+    emit({ kind: 'github' })
     try {
       attempt.clientId = await clientId(attempt.abort.signal)
       if (flow !== attempt) return false
-      const started = await form(request, DEVICE_CODE, { client_id: attempt.clientId, scope: 'repo' }, attempt.abort.signal)
+      const started = await form(request, DEVICE_CODE, { client_id: attempt.clientId, scope: 'repo' }, attempt.abort.signal, timeout)
       const device = started.data
       if (!started.ok || typeof device?.device_code !== 'string' || !/^[A-Za-z0-9-]{8,20}$/.test(device.user_code || '')) {
         throw new Error('githubAuthFailed')
@@ -143,8 +167,11 @@ function githubAuthManager({ settings, sso, vault, open, emit = () => {}, reques
       finish(attempt)
       return true
     } catch (error) {
+      const cancelled = userCancelled(attempt.abort.signal)
       if (flow === attempt) cancel()
-      throw error.name === 'AbortError' ? Object.assign(new Error('cancelled'), { name: 'AbortError' }) : error
+      if (cancelled) throw Object.assign(new Error('cancelled'), { name: 'AbortError' })
+      if (error.name === 'AbortError' || error.name === 'TimeoutError') throw new Error('timedOut')
+      throw error
     }
   }
 

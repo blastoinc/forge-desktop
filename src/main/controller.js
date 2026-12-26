@@ -34,7 +34,7 @@ function controller({ store, github, sso, githubAuth, languages, appearance, dow
     return {
       ...store.get(), language: language(), labels, messages: catalogs[language()],
       host: Object.keys(TARGETS).find(key => TARGETS[key].platform === process.platform),
-      hasToken: !!credentials(), persistent: github.secure(), signedIn: sso.signedIn(),
+      hasToken: !!credentials(), hasGitHub: !!savedToken(), persistent: github.secure(), signedIn: sso.signedIn(),
       githubSigningIn: !!githubAuth?.pending(), githubUserCode: githubAuth?.userCode() || null
     }
   }

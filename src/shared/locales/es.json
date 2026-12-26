@@ -50,6 +50,7 @@
   "createRepoFailed": "No se pudo crear el repositorio. Revise el nombre, la organización y los permisos.",
   "signInGitHub": "Iniciar sesión en GitHub",
   "githubConnected": "GitHub conectado",
+  "githubOtherRepo": "GitHub tiene una sesión iniciada para otro repositorio.",
   "githubSigningIn": "Continúe en su navegador",
   "githubCode": "Escriba este código en GitHub: {{code}}",
   "cancelGitHubSignIn": "Cancelar el inicio de sesión de GitHub",
