@@ -115,6 +115,54 @@ test('main keeps the GitHub token scoped to its repo, filters errors and rejects
   assert.equal(saved, null)
 })
 
+test('a saved former default repository loads as the renamed one and other repositories stay unchanged', t => {
+  const file = path.join(temp(t), 'settings.json')
+  const load = repo => {
+    fs.writeFileSync(file, JSON.stringify({ ...defaults, language: 'es', repo }))
+    return createStore(file)
+  }
+  for (const repo of ['blastoinc/app-quick-desktop', 'BlastoInc/App-Quick-Desktop']) {
+    const store = load(repo)
+    assert.deepEqual(store.get(), { ...defaults, language: 'es', repo: 'blastoinc/forge-desktop' })
+    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).repo, repo)
+    store.save({ theme: 'dark' })
+    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).repo, 'blastoinc/forge-desktop')
+  }
+  for (const repo of ['blastoinc/forge-desktop', 'Someone/App-Quick-Desktop', 'blastoinc/app-quick-desktop-2',
+    'blastoinc/app-quick', 'new/other']) assert.equal(load(repo).get().repo, repo)
+})
+
+test('a GitHub token saved under the former default repository works only for the renamed one', async t => {
+  const file = path.join(temp(t), 'settings.json')
+  const token = randomBytes(24).toString('hex')
+  const former = 'blastoinc/app-quick-desktop'
+  const open = (repo, secretRepo) => {
+    fs.writeFileSync(file, JSON.stringify({ ...defaults, repo }))
+    let saved = { repo: secretRepo, token }
+    const client = controller({
+      store: createStore(file), github: { read: () => saved, save: value => { saved = value }, secure: () => true },
+      sso: { signedIn: () => false }, languages: [], emit() {}
+    })
+    return { client, saved: () => saved, hasToken: async () => (await client.invoke('state')).value.hasToken }
+  }
+  for (const [repo, secretRepo, expected] of [
+    [former, former, true], [defaults.repo, former, true], [former, defaults.repo, true],
+    ['new/other', former, false], [former, 'new/other', false], [defaults.repo, 'someone/app-quick-desktop', false],
+    [defaults.repo, undefined, false]
+  ]) assert.equal(await open(repo, secretRepo).hasToken(), expected, repo + ' with ' + secretRepo)
+
+  const upgraded = open(former, former)
+  const input = { ...defaults, token: '', remove: false }
+  assert.equal((await upgraded.client.invoke('save', input)).value.hasToken, true)
+  assert.equal(upgraded.saved().token, token)
+  const typed = await upgraded.client.invoke('save', { ...input, repo: former, token })
+  assert.equal(typed.value.repo, defaults.repo)
+  assert.equal(typed.value.hasToken, true)
+  assert.deepEqual(upgraded.saved(), { repo: defaults.repo, token })
+  await upgraded.client.invoke('save', { ...input, repo: 'new/other' })
+  assert.equal(upgraded.saved(), null)
+})
+
 test('the separate updater download rejection is handled once, with or without an error event', async () => {
   const messages = []
   let rejectDownload

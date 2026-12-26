@@ -1,7 +1,7 @@
 const { generator } = require('./generator')
 const { builder } = require('./builder')
 const { download } = require('./downloads')
-const { settings } = require('./store')
+const { currentRepo, settings } = require('./store')
 const { listGitHubRepos, createGitHubRepo, listCoreRepos, createCoreRepo } = require('./repos')
 const { catalogs, negotiate } = require('../shared/i18n')
 const { TARGETS } = require('../shared/project')
@@ -18,7 +18,7 @@ function controller({ store, github, sso, languages, appearance, downloads, show
   const language = () => negotiate(store.get().language, languages)
   const credentials = () => {
     const secret = github.read()
-    return secret?.repo === store.get().repo ? secret.token : null
+    return secret && currentRepo(secret.repo) === store.get().repo ? secret.token : null
   }
   const savedToken = () => github.read()?.token || null
   function draftToken(value) {
@@ -52,8 +52,8 @@ function controller({ store, github, sso, languages, appearance, downloads, show
     const old = store.get()
     const next = settings({ ...old, core, clientId, repo })
     if (old.core !== next.core || old.clientId !== next.clientId) sso.forget()
-    if (old.repo !== repo || token || remove) {
-      github.save(token && !remove ? { repo, token } : null)
+    if (old.repo !== next.repo || token || remove) {
+      github.save(token && !remove ? { repo: next.repo, token } : null)
       builds = null
       emit({ kind: 'clearBuild' })
     }
