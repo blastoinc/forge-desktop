@@ -8,6 +8,7 @@ const { listGitHubRepos, createGitHubRepo, listCoreRepos, createCoreRepo } = req
 const { filterRepos, normalizeRepos, createInput } = require('../src/shared/repos')
 const { temp, token } = require('./fixtures')
 
+const core = 'https://core.example'
 const repos = [
   { full_name: 'blastoinc/forge-desktop', private: true },
   { full_name: 'blastoinc/core', private: true },
@@ -65,7 +66,7 @@ test('Core listing and create use the signed-in session and never echo credentia
   const access = 'core-access-token'
   const request = async (url, init) => {
     assert.equal(init.headers.Authorization, 'Bearer ' + access)
-    assert.ok(url.startsWith(defaults.core + '/api/github/repos'))
+    assert.ok(url.startsWith(core + '/api/github/repos'))
     if (!init.method) {
       return Response.json([
         { full_name: 'blastoinc/forge-desktop', private: true, html_url: 'https://github.com/blastoinc/forge-desktop' }
@@ -75,9 +76,9 @@ test('Core listing and create use the signed-in session and never echo credentia
     assert.deepEqual(JSON.parse(init.body), { name: 'demo', private: true, org: 'blastoinc' })
     return Response.json({ repo: { full_name: 'blastoinc/demo', private: true } })
   }
-  const listed = await listCoreRepos(defaults.core, access, request)
+  const listed = await listCoreRepos(core, access, request)
   assert.deepEqual(listed, [{ full_name: 'blastoinc/forge-desktop', private: true }])
-  assert.deepEqual(await createCoreRepo({ name: 'demo', org: 'blastoinc', private: true }, defaults.core, access, request), {
+  assert.deepEqual(await createCoreRepo({ name: 'demo', org: 'blastoinc', private: true }, core, access, request), {
     full_name: 'blastoinc/demo', private: true
   })
   assert.ok(!JSON.stringify(listed).includes(access))
@@ -86,6 +87,7 @@ test('Core listing and create use the signed-in session and never echo credentia
 test('controller lists from GitHub or Core and falls back to manual typing', async t => {
   const dir = temp(t)
   const store = createStore(path.join(dir, 'settings.json'))
+  store.setCore(core)
   const access = 'core-session'
   let saved = { repo: defaults.repo, token }
   const urls = []
@@ -95,7 +97,7 @@ test('controller lists from GitHub or Core and falls back to manual typing', asy
       assert.equal(init.headers.Authorization, 'Bearer ' + token)
       return Response.json([{ full_name: 'blastoinc/core', private: true }])
     }
-    if (url === defaults.core + '/api/github/repos') {
+    if (url === core + '/api/github/repos') {
       assert.equal(init.headers.Authorization, 'Bearer ' + access)
       if (init.method === 'POST') return Response.json({ full_name: 'blastoinc/created', private: true })
       return Response.json([{ full_name: 'blastoinc/from-core', private: false }])
@@ -126,7 +128,7 @@ test('controller lists from GitHub or Core and falls back to manual typing', asy
   const publicData = JSON.stringify([githubList, coreList])
   for (const secret of [token, access, 'api.github.com']) assert.ok(!publicData.includes(secret))
   assert.ok(urls.some(url => url.includes('/user/repos')))
-  assert.ok(urls.includes(defaults.core + '/api/github/repos'))
+  assert.ok(urls.includes(core + '/api/github/repos'))
 })
 
 test('settings keep a typed repository field and an inline create form', () => {
@@ -137,6 +139,7 @@ test('settings keep a typed repository field and an inline create form', () => {
   assert.match(html, /id="createRepo"/)
   assert.match(html, /id="githubAuth"/)
   assert.doesNotMatch(html, /id="(sign|token|model|core|client|remove)"/)
+  assert.match(html, /id="blastoUrl"/)
   assert.match(html, /id="newRepoPrivate"[^>]*checked/)
   assert.match(html, /role="combobox"/)
   assert.match(ui, /listRepos/)

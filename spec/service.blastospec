@@ -16,7 +16,7 @@
     ]
   },
   "invariants": [
-    { "id": "desktop", "severity": "must", "rule": "src/renderer/index.html provides a composer, project preview, refinement, builds, downloads and settings. Settings includes a searchable GitHub repository picker with inline create, a manual owner/name fallback and GitHub sign-in. GitHub sign-out stays available while a GitHub credential is saved, even if that credential cannot build in the selected repository. GitHub sign-in requests time out and can be cancelled. The model is always Auto. Core URL and public client stay at the shipped defaults. Builds always request signing. Use Blasto UI 2.0.0 system, light and dark tokens. Support English and formal Spanish. Exclude U+2014." },
+    { "id": "desktop", "severity": "must", "rule": "src/renderer/index.html provides a signed-out login card, composer, project preview, refinement, builds, downloads and settings. The login card asks for a self-hosted Blasto URL, remembers the last entered URL, and uses Sign in with Blasto Core as the primary action. Retry appears only after a connection or sign-in error. A signed-in account switcher can change accounts, add another account, sign out, and sign out of all accounts. Settings includes a searchable GitHub repository picker with inline create, a manual owner/name fallback and GitHub sign-in. GitHub sign-out stays available while a GitHub credential is saved, even if that credential cannot build in the selected repository. GitHub sign-in requests time out and can be cancelled. The model is always Auto. The public client stays quick-desktop. Builds always request signing. Use Blasto UI 2.0.0 system, light and dark tokens. Support English and formal Spanish. Exclude U+2014." },
     { "id": "isolation", "severity": "must", "rule": "Only the local sandboxed main frame can invoke named actions. Enforce CSP, isolation and web security. Deny navigation, new windows, Node integration and renderer network access." },
     { "id": "routing", "severity": "must", "rule": "Submit kind code with work_type chat for a JSON response without a repository checkout. Read validated worker messages when a terminal result contains only status or metadata. After append, wait for a new answer, a changed project or an intervening active state." },
     { "id": "sources", "severity": "must", "rule": "Require blasto.toml and src/main.blasto. Validate files and parse TOML before dispatch and on the runner. The preview and all implicit or explicit entry points must use src/main.blasto. Only accept additional .blasto modules on safe relative paths, up to 64 files and 45000 bytes of canonical JSON." },
@@ -35,7 +35,7 @@
       "Start GitHub sign-in with POST /api/connectors/oauth/github/start, then complete GitHub device flow and open only https://github.com/login/device."
     ],
     "storage": {
-      "durable_backends": ["Local settings JSON in the Blasto Quick Desktop userData folder", "OS-encrypted Core and GitHub vaults keyed to the Blasto Quick Desktop storage identity"],
+      "durable_backends": ["Local settings JSON in the Blasto Quick Desktop userData folder", "Shared AES-256-GCM account store in the OS Blasto directory", "OS-encrypted GitHub vault keyed to the Blasto Quick Desktop storage identity"],
       "blob_backends": ["GitHub Actions artifacts"],
       "worker_local_rules": ["Keep generated sources in memory until explicitly dispatched. Remove temporary download files on success and error."]
     },
@@ -44,9 +44,10 @@
       "rbac_scopes": ["openid profile email offline_access", "Actions read and write"],
       "mfa_methods": [],
       "invariants": [
-        "Pin Core to the configured HTTPS origin. Use the system browser and a single-use http://127.0.0.1:{port}/auth/callback with state and nonce.",
-        "Use the shipped Core origin https://core.blasto.dev and public client quick-desktop. Ignore saved custom Core URL and client values.",
-        "Use safeStorage or memory only. Never log or return credentials. Do not send GitHub credentials to artifact redirects."
+        "Pin Core to the user-entered origin. Allow HTTPS, or HTTP only for localhost and 127.0.0.1. Normalize a bare hostname to HTTPS. Use the system browser and a single-use http://127.0.0.1:{port}/auth/callback with state and nonce.",
+        "Do not ship or fall back to a hosted Core URL. Require the self-hosted Blasto URL and keep the public client quick-desktop. Ignore saved custom client values.",
+        "Share signed-in Core accounts across Blasto desktop apps in shared-accounts.json. Encrypt access, refresh, ID and session tokens with AES-256-GCM and a shared key file. Restore the active or most recently used account on launch, window focus and file change.",
+        "Use safeStorage or memory only for GitHub credentials. Never log or return credentials. Do not send GitHub credentials to artifact redirects."
       ]
     },
     "vcs_providers": ["github"]

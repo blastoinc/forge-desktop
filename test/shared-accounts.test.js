@@ -1,0 +1,97 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const {
+  sharedAccountsPath, createSharedAccounts, createAccountVault, encryptSecret, decryptSecret, keyPath
+} = require('../src/main/shared-accounts')
+const { normalizeBlastoUrl } = require('../src/shared/blasto-url')
+const { temp } = require('./fixtures')
+
+test('shared account paths follow the OS Blasto directory and the test override', () => {
+  assert.equal(sharedAccountsPath({
+    platform: 'darwin', homedir: '/Users/chris', env: {}
+  }), '/Users/chris/Library/Application Support/Blasto/shared-accounts.json')
+  assert.equal(sharedAccountsPath({
+    platform: 'win32', homedir: 'C:\\Users\\chris', env: { APPDATA: 'C:\\Users\\chris\\AppData\\Roaming' }
+  }), path.join('C:\\Users\\chris\\AppData\\Roaming', 'Blasto', 'shared-accounts.json'))
+  assert.equal(sharedAccountsPath({
+    platform: 'linux', homedir: '/home/chris', env: {}
+  }), '/home/chris/.config/Blasto/shared-accounts.json')
+  assert.equal(sharedAccountsPath({
+    platform: 'linux', homedir: '/home/chris', env: { XDG_CONFIG_HOME: '/tmp/xdg' }
+  }), '/tmp/xdg/Blasto/shared-accounts.json')
+  assert.equal(sharedAccountsPath({
+    env: { BLASTO_SHARED_ACCOUNTS_PATH: '/tmp/custom/shared-accounts.json' }
+  }), '/tmp/custom/shared-accounts.json')
+})
+
+test('Blasto URLs normalize bare hosts to HTTPS and allow local HTTP', () => {
+  assert.equal(normalizeBlastoUrl('core.example'), 'https://core.example')
+  assert.equal(normalizeBlastoUrl('https://core.example/'), 'https://core.example')
+  assert.equal(normalizeBlastoUrl('http://localhost:8080'), 'http://localhost:8080')
+  assert.equal(normalizeBlastoUrl('http://127.0.0.1'), 'http://127.0.0.1')
+  for (const bad of ['', 'http://core.example', 'https://core.example/path', 'javascript:alert(1)', 'https://user@core.example']) {
+    assert.equal(normalizeBlastoUrl(bad), null)
+  }
+})
+
+test('shared accounts encrypt tokens, keep private modes and restore the active account', t => {
+  const dir = temp(t)
+  const file = path.join(dir, 'Blasto', 'shared-accounts.json')
+  const store = createSharedAccounts(file)
+  const access = 'access-token-value'
+  const refresh = 'refresh-token-value'
+  store.upsert({
+    id: 'https://core.example|chris@example.com',
+    baseUrl: 'https://core.example',
+    coreUrl: 'https://core.example',
+    email: 'chris@example.com',
+    displayName: 'Chris',
+    avatarUrl: '',
+    sub: 'chris',
+    clientId: 'quick-desktop',
+    tokens: { accessToken: access, refreshToken: refresh, idToken: 'id-token-value', expiresAt: '2030-01-01T00:00:00.000Z' }
+  })
+  const disk = fs.readFileSync(file, 'utf8')
+  const parsed = JSON.parse(disk)
+  assert.equal(parsed.schemaVersion, 1)
+  assert.equal(parsed.activeAccountId, 'https://core.example|chris@example.com')
+  assert.equal(parsed.accounts[0].tokens.accessToken.startsWith('enc:v1:'), true)
+  assert.ok(!disk.includes(access) && !disk.includes(refresh) && !disk.includes('id-token-value'))
+  if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(path.dirname(file)).mode & 0o777, 0o700)
+    assert.equal(fs.statSync(file).mode & 0o777, 0o600)
+    assert.equal(fs.statSync(keyPath(file)).mode & 0o777, 0o600)
+  }
+  const key = fs.readFileSync(keyPath(file))
+  assert.equal(key.length, 32)
+  const again = createSharedAccounts(file)
+  assert.equal(again.active().tokens.accessToken, access)
+  const vault = createAccountVault(again, 'quick-desktop')
+  assert.equal(vault.read().access, access)
+  const encoded = encryptSecret('secret', key)
+  assert.match(encoded, /^enc:v1:[^:]+:[^:]+:[^:]+$/)
+  assert.equal(decryptSecret(encoded, key), 'secret')
+})
+
+test('account switching updates activeAccountId and sign-out can keep the other account', t => {
+  const file = path.join(temp(t), 'shared-accounts.json')
+  const store = createSharedAccounts(file)
+  const make = (email, used) => ({
+    id: 'https://core.example|' + email,
+    baseUrl: 'https://core.example', coreUrl: 'https://core.example',
+    email, displayName: email, avatarUrl: '', sub: email, clientId: 'quick-desktop',
+    tokens: { accessToken: email + '-token', refreshToken: email + '-refresh', expiresAt: used }
+  })
+  store.upsert(make('one@example.com', '2030-01-01T00:00:00.000Z'))
+  store.upsert(make('two@example.com', '2030-01-02T00:00:00.000Z'))
+  store.setActive('https://core.example|one@example.com')
+  assert.equal(store.snapshot().activeAccountId, 'https://core.example|one@example.com')
+  store.remove('https://core.example|one@example.com')
+  assert.equal(store.active().email, 'two@example.com')
+  store.clear()
+  assert.equal(store.snapshot().accounts.length, 0)
+  assert.equal(store.snapshot().activeAccountId, null)
+})

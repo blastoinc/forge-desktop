@@ -1,10 +1,12 @@
 const { app, BrowserWindow, Menu, ipcMain, dialog, shell, nativeTheme, net, safeStorage, session } = require('electron')
+const fs = require('node:fs')
 const path = require('node:path')
 const { pathToFileURL } = require('node:url')
 const { autoUpdater } = require('electron-updater')
 const paths = require('./paths')
 const { preferences, guard, trustedSender, githubDevice } = require('./security')
 const { createStore, createVault } = require('./store')
+const { createSharedAccounts, createAccountVault, sharedAccountsPath, sharedDir } = require('./shared-accounts')
 const { createRequest, ssoManager } = require('./sso')
 const { githubAuthManager } = require('./github-auth')
 const { controller } = require('./controller')
@@ -30,16 +32,42 @@ function start() {
     if (contents && !contents.isDestroyed() && contents.getURL() === page) contents.send('quick:event', data)
   }
 
+  const accounts = createSharedAccounts(sharedAccountsPath())
+  const legacyVault = createVault(local('core.bin'), safeStorage)
+  const vault = createAccountVault(accounts, () => store.get().clientId)
+  try {
+    const previous = legacyVault.read()
+    if (previous?.access && previous?.issuer && !accounts.active()) {
+      store.setCore(previous.issuer)
+      vault.save(previous)
+    }
+    if (previous) legacyVault.save(null)
+  } catch {}
   const sso = ssoManager({
     settings: store.get, language, theme, request: createRequest(net),
-    vault: createVault(local('core.bin'), safeStorage), open: url => shell.openExternal(url),
+    vault, open: url => shell.openExternal(url),
     done(ok) {
       window?.show()
       window?.focus()
+      restoreSession()
       emit({ kind: 'auth', ok })
     },
     ended() { client.reset() }
   })
+  let activeId = null
+  function restoreSession() {
+    accounts.load()
+    const account = accounts.active()
+    if (account) {
+      if (accounts.snapshot().activeAccountId !== account.id) accounts.setActive(account.id)
+      store.setCore(account.coreUrl)
+    }
+    const nextId = accounts.snapshot().activeAccountId
+    sso.reload()
+    if (client && nextId !== activeId) client.reset()
+    activeId = nextId
+  }
+  restoreSession()
   autoUpdater.logger = null
   const update = updates(autoUpdater, dialog, key => translator(language())(key), () => app.isPackaged)
   const github = createVault(local('github.bin'), safeStorage)
@@ -52,7 +80,7 @@ function start() {
     }
   })
   client = controller({
-    store, sso, github, githubAuth, languages, appearance,
+    store, sso, github, githubAuth, accounts, languages, appearance, restoreSession,
     downloads: app.getPath('downloads'), show: file => shell.showItemInFolder(file), emit, update
   })
   for (const name of client.channels) {
@@ -74,10 +102,23 @@ function start() {
     window.removeMenu()
     guard(window.webContents)
     window.once('ready-to-show', () => window?.show())
+    window.on('focus', () => {
+      if (accounts.changed()) {
+        restoreSession()
+        emit({ kind: 'accounts' })
+      }
+    })
     window.on('closed', () => { window = null; sso.cancel(); githubAuth.cancel(); client.reset() })
     window.loadURL(page)
   }
   createWindow()
+  try {
+    fs.watch(sharedDir(accounts.file), { persistent: false }, () => {
+      if (!accounts.changed()) return
+      restoreSession()
+      emit({ kind: 'accounts' })
+    })
+  } catch {}
   app.on('activate', () => { if (!window) createWindow() })
   app.on('before-quit', () => { sso.cancel(); githubAuth.cancel() })
 }

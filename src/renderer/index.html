@@ -34,7 +34,25 @@
   </svg>
   <header>
     <div class="brand"><img src="../../assets/icon-256.png" width="35" height="35" alt="">Blasto Forge</div>
-    <button id="auth"><svg><use href="#person"/></svg><span></span></button>
+    <div id="accountMenu" class="accountMenu" hidden>
+      <button type="button" id="accountButton" class="accountButton" data-label="accounts">
+        <span id="accountInitials" class="avatar"></span>
+      </button>
+      <div id="accountPopover" class="accountPopover" hidden>
+        <div class="accountCurrent">
+          <span id="accountCurrentInitials" class="avatar"></span>
+          <div>
+            <b id="accountName"></b>
+            <small id="accountEmail"></small>
+            <small id="accountHost"></small>
+          </div>
+        </div>
+        <div id="accountList"></div>
+        <button type="button" id="addAccount" class="accountAction" data-text="addAccount"></button>
+        <button type="button" id="signOut" class="accountAction" data-text="signOut"></button>
+        <button type="button" id="signOutAll" class="accountAction" data-text="signOutAll" hidden></button>
+      </div>
+    </div>
     <div class="divider"></div>
     <label class="compact"><svg><use href="#world"/></svg>
       <select id="language" data-label="language"><option value="en">EN</option><option value="es">ES</option></select>
@@ -47,7 +65,23 @@
     </label>
     <button id="settings" class="icon" data-label="settings"><svg><use href="#settingsIcon"/></svg></button>
   </header>
-  <main>
+  <section id="login" class="login">
+    <form id="loginForm" class="loginCard">
+      <img src="../../assets/icon-256.png" width="56" height="56" alt="">
+      <h1 data-text="loginTitle"></h1>
+      <p data-text="loginHint"></p>
+      <label>
+        <span data-text="blastoUrl"></span>
+        <input id="blastoUrl" name="url" maxlength="2048" autocomplete="url" data-placeholder="blastoUrlHint" required>
+      </label>
+      <p id="loginError" role="alert"></p>
+      <button class="primary" id="loginSubmit"><span data-text="signInCore"></span></button>
+      <button type="button" id="loginRetry" data-text="retry" hidden></button>
+      <button type="button" id="loginCancel" class="link" data-text="cancelSignIn" hidden></button>
+      <button type="button" id="loginBack" class="link" data-text="backToApp" hidden></button>
+    </form>
+  </section>
+  <main hidden>
     <form id="composer" class="panel">
       <h1><label for="description" data-text="title"></label></h1>
       <div class="prompt">

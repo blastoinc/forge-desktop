@@ -3,7 +3,7 @@
 const $ = id => document.getElementById(id)
 const api = window.quick
 const results = new Map()
-let state, project, activity, toastTimer, loggingIn = false
+let state, project, activity, toastTimer, loggingIn = false, addingAccount = false, loginFailed = false
 let repos = [], repoSource = 'none', repoRequest = 0, repoIndex = -1
 let settingsSession = 0, creatingRepo = false
 const selected = () => [...$('targets').querySelectorAll('input:checked')].map(el => el.value)
@@ -40,12 +40,8 @@ function updateButtons() {
     $(id).disabled = waiting
   }
   for (const el of $('targets').querySelectorAll('input')) el.disabled = waiting
-  $('auth').disabled = waiting
-  $('auth').classList.toggle('connected', state.signedIn)
-  $('auth').querySelector('span').textContent = t(loggingIn ? 'signingIn' : state.signedIn ? 'connected' : 'signIn')
-  $('auth').querySelector('use').setAttribute('href', loggingIn ? '#cross' : '#person')
-  $('auth').title = t(loggingIn ? 'cancelSignIn' : state.signedIn ? 'signOut' : 'signIn')
-  $('auth').setAttribute('aria-label', $('auth').title)
+  renderAccounts()
+  renderLogin()
   $('all').textContent = t(targets.length === 3 ? 'clearAll' : 'selectAll')
   $('build').disabled ||= !project || !targets.length
   $('generate').disabled ||= !targets.length
@@ -67,6 +63,68 @@ function updateButtons() {
     const detail = activity.events ? ' · ' + t('events', { count: activity.events }) : ''
     $('activity').querySelector('span').textContent = t(activity.phase) + detail
   }
+}
+
+function initials(account) {
+  const source = (account?.displayName || account?.email || '?').trim()
+  const parts = source.split(/[\s@._-]+/).filter(Boolean)
+  return ((parts[0]?.[0] || '?') + (parts[1]?.[0] || '')).toUpperCase()
+}
+
+function hostOf(url) {
+  try { return new URL(url).host } catch { return url || '' }
+}
+
+function closeAccountMenu() {
+  $('accountPopover').hidden = true
+}
+
+function renderAccounts() {
+  const signedIn = !!state.signedIn && !addingAccount
+  $('accountMenu').hidden = !signedIn
+  if (!signedIn) {
+    closeAccountMenu()
+    return
+  }
+  const active = state.activeAccount || {}
+  $('accountInitials').textContent = initials(active)
+  $('accountCurrentInitials').textContent = initials(active)
+  $('accountName').textContent = active.displayName || active.email || t('connected')
+  $('accountEmail').textContent = active.email || ''
+  $('accountHost').textContent = hostOf(active.coreUrl || active.baseUrl || state.core)
+  const list = $('accountList')
+  list.replaceChildren()
+  for (const account of state.accounts || []) {
+    if (account.id === active.id) continue
+    const button = node('button')
+    button.type = 'button'
+    button.className = 'accountChoice'
+    const mark = node('span', initials(account))
+    mark.className = 'avatar'
+    const detail = node('div')
+    detail.append(node('b', account.displayName || account.email), node('small', account.email || ''), node('small', hostOf(account.coreUrl || account.baseUrl)))
+    button.append(mark, detail)
+    button.onclick = async () => {
+      closeAccountMenu()
+      try { renderState(await call('switchAccount', { id: account.id })) }
+      catch (error) { notify(errorKey(error)) }
+    }
+    list.append(button)
+  }
+  $('signOutAll').hidden = (state.accounts || []).length < 2
+}
+
+function renderLogin() {
+  const show = !state.signedIn || addingAccount
+  $('login').hidden = !show
+  document.querySelector('main').hidden = show
+  if (!$('blastoUrl').value) $('blastoUrl').value = state.lastBlastoUrl || ''
+  $('loginSubmit').disabled = loggingIn
+  $('loginSubmit').querySelector('span').textContent = t(loggingIn ? 'signingIn' : 'signInCore')
+  $('loginCancel').hidden = !loggingIn
+  $('loginRetry').hidden = !loginFailed || loggingIn
+  $('loginBack').hidden = !addingAccount || loggingIn
+  $('loginError').textContent = loginFailed ? t(loginFailed) : ''
 }
 
 function renderState(next) {
@@ -296,25 +354,59 @@ $('update').onclick = () => call('update')
 $('language').onchange = $('theme').onchange = async () => {
   renderState(await call('preferences', { language: $('language').value, theme: $('theme').value }))
 }
-$('auth').onclick = async () => {
+async function startSignIn() {
+  loginFailed = false
+  loggingIn = true
+  updateButtons()
   try {
-    if (loggingIn) {
-      await call('cancelSignIn')
-      loggingIn = false
-      updateButtons()
-    } else if (state.signedIn) {
-      if (!await call('signOut')) notify('logoutFailed')
-    } else {
-      loggingIn = true
-      updateButtons()
-      if (!await call('signIn') && loggingIn) throw new Error('authFailed')
-    }
+    if (!await call('signIn', { url: $('blastoUrl').value })) throw new Error('authFailed')
   } catch (error) {
     loggingIn = false
+    loginFailed = errorKey(error) === 'invalidInput' ? 'invalidBlastoUrl' : errorKey(error)
     updateButtons()
-    notify(errorKey(error))
   }
 }
+$('loginForm').onsubmit = event => { event.preventDefault(); startSignIn() }
+$('loginRetry').onclick = startSignIn
+$('loginCancel').onclick = async () => {
+  await call('cancelSignIn')
+  loggingIn = false
+  updateButtons()
+}
+$('loginBack').onclick = () => {
+  addingAccount = false
+  loginFailed = false
+  updateButtons()
+}
+$('accountButton').onclick = event => {
+  event.stopPropagation()
+  $('accountPopover').hidden = !$('accountPopover').hidden
+}
+$('addAccount').onclick = async () => {
+  closeAccountMenu()
+  addingAccount = true
+  loginFailed = false
+  $('blastoUrl').value = state.lastBlastoUrl || ''
+  await call('addAccount')
+  updateButtons()
+  $('blastoUrl').focus()
+}
+$('signOut').onclick = async () => {
+  closeAccountMenu()
+  try {
+    if (!await call('signOut')) notify('logoutFailed')
+    await refresh()
+  } catch (error) { notify(errorKey(error)) }
+}
+$('signOutAll').onclick = async () => {
+  closeAccountMenu()
+  try {
+    renderState(await call('signOutAll'))
+  } catch (error) { notify(errorKey(error)) }
+}
+document.addEventListener('click', event => {
+  if (!$('accountMenu').contains(event.target)) closeAccountMenu()
+})
 $('description').oninput = () => { $('counter').textContent = $('description').value.length + ' / 4000' }
 $('example').onclick = () => {
   $('description').value = t(type() === 'cli' ? 'exampleCli' : 'exampleDesktop')
@@ -428,7 +520,11 @@ api.subscribe(data => {
   switch (data.kind) {
     case 'auth':
       loggingIn = false
-      if (!data.ok) notify('authFailed')
+      addingAccount = false
+      loginFailed = data.ok ? false : 'authFailed'
+      refresh()
+      break
+    case 'accounts':
       refresh()
       break
     case 'github':

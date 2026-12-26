@@ -1,8 +1,9 @@
 const fs = require('node:fs')
 const { PREFERENCES } = require('../shared/theme')
+const { normalizeBlastoUrl } = require('../shared/blasto-url')
 
 const defaults = {
-  core: 'https://core.blasto.dev', clientId: 'quick-desktop',
+  core: '', clientId: 'quick-desktop', lastBlastoUrl: '',
   repo: 'blastoinc/forge-desktop', theme: 'system', language: 'auto'
 }
 
@@ -17,10 +18,18 @@ function validRepo(value) {
   return typeof value === 'string' && /^[a-z0-9][a-z0-9-]{0,38}\/[a-z0-9_][a-z0-9_.-]{0,99}$/i.test(value)
 }
 
+function rememberedUrl(raw) {
+  return normalizeBlastoUrl(raw?.lastBlastoUrl) || ''
+}
+
 function settings(raw) {
   const { repo, language, theme } = raw || {}
   if (!validRepo(repo) || !PREFERENCES.includes(theme) || !['en', 'es', 'auto'].includes(language)) throw new Error('settings')
-  return { core: defaults.core, clientId: defaults.clientId, repo: currentRepo(repo), language, theme }
+  const lastBlastoUrl = rememberedUrl(raw)
+  return {
+    core: lastBlastoUrl, clientId: defaults.clientId, lastBlastoUrl,
+    repo: currentRepo(repo), language, theme
+  }
 }
 
 function atomic(file, bytes) {
@@ -34,12 +43,23 @@ function createStore(file) {
   catch (error) {
     if (error.code !== 'ENOENT') fs.renameSync(file, file + '.broken-' + Date.now())
   }
+  function persist() {
+    atomic(file, JSON.stringify({
+      repo: state.repo, language: state.language, theme: state.theme, lastBlastoUrl: state.lastBlastoUrl
+    }))
+  }
   function save(patch) {
     const next = settings({ ...state, ...patch })
-    atomic(file, JSON.stringify(next))
     state = next
+    persist()
   }
-  return { get: () => state, save }
+  function setCore(url) {
+    const origin = normalizeBlastoUrl(url) || ''
+    state = { ...state, core: origin, lastBlastoUrl: origin || state.lastBlastoUrl }
+    persist()
+    return state
+  }
+  return { get: () => state, save, setCore }
 }
 
 // Never persist a secret on Linux's unencrypted basic_text backend.

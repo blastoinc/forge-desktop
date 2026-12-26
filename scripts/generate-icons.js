@@ -18,30 +18,44 @@ function chunk(type, data) {
   return Buffer.concat([word(data.length), bytes, word(~crc)])
 }
 
-// The same bolt and gradient are used in the vector source and the packaged PNGs.
-const bolt = [[285, 74], [108, 276], [226, 276], [193, 437], [405, 211], [274, 211], [320, 74]]
-const stops = [[249, 115, 82], [139, 92, 246], [56, 189, 248]]
+// Distinct Blasto Forge mark: a steel anvil over a copper forge glow, not the shared bolt.
+const anvil = [
+  [118, 168], [394, 168], [394, 214], [338, 214], [338, 248],
+  [392, 292], [392, 338], [120, 338], [120, 292], [174, 248], [174, 214], [118, 214]
+]
+const spark = [[256, 78], [274, 126], [256, 118], [238, 126]]
+
+function inside(poly, x, y) {
+  let hit = false
+  for (let i = 0; i < poly.length; i++) {
+    const [a, b] = poly[i], [c, d] = poly[(i + 1) % poly.length]
+    if ((b > y) !== (d > y) && x < a + (y - b) * (c - a) / (d - b)) hit = !hit
+  }
+  return hit
+}
+
 function sample(x, y) {
   const corner = n => Math.max(0, Math.abs(n - 256) - 140)
   if (corner(x)**2 + corner(y)**2 > 116**2) return null
-  let inside = false
-  for (let i = 0; i < bolt.length; i++) {
-    const [a, b] = bolt[i], [c, d] = bolt[(i + 1) % bolt.length]
-    if ((b > y) !== (d > y) && x < a + (y - b) * (c - a) / (d - b)) inside = !inside
-  }
-  if (inside) return [255, 255, 255]
-  const pos = (x + y) / 1024
-  const i = pos < .55 ? 0 : 1
-  const ratio = i ? (pos - .55) / .45 : pos / .55
-  return stops[i].map((c, k) => c + (stops[i+1][k] - c) * ratio)
+  if (inside(spark, x, y) || (x - 256)**2 + (y - 96)**2 < 18**2) return [255, 214, 153]
+  if (inside(anvil, x, y) || (y > 338 && y < 392 && x > 148 && x < 364)) return [255, 250, 244]
+  const pos = y / 512
+  return [
+    Math.round(62 + pos * 90),
+    Math.round(38 + pos * 28),
+    Math.round(32 + pos * 18)
+  ]
 }
 
 fs.writeFileSync(path.resolve(__dirname, '../assets/icon.svg'), `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <linearGradient id="brand" x2="1" y2="1">
-    <stop stop-color="#f97352"/><stop offset=".55" stop-color="#8b5cf6"/><stop offset="1" stop-color="#38bdf8"/>
+  <linearGradient id="forge" x2="0" y2="1">
+    <stop stop-color="#3e261f"/><stop offset="1" stop-color="#9a4a28"/>
   </linearGradient>
-  <rect width="512" height="512" rx="116" fill="url(#brand)"/>
-  <polygon points="${bolt.join(' ')}" fill="white"/>
+  <rect width="512" height="512" rx="116" fill="url(#forge)"/>
+  <circle cx="256" cy="96" r="18" fill="#ffd699"/>
+  <polygon points="${spark.join(' ')}" fill="#ffd699"/>
+  <polygon points="${anvil.join(' ')}" fill="#fffaf4"/>
+  <rect x="148" y="338" width="216" height="54" rx="10" fill="#fffaf4"/>
 </svg>
 `)
 

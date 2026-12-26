@@ -91,9 +91,14 @@ function ssoManager({ settings, language, theme, request, open, vault, done, end
   let flow, refreshing
   let session = vault.read()
   const active = () => session && session.issuer === settings().core && session.clientId === settings().clientId
-  if (!active() || !text(session.access) || !text(session.sub) || !text(session.idToken) ||
-      !Number.isFinite(session.expires) || session.tokenUrl !== session.issuer + '/token' ||
-      (session.logoutUrl && session.logoutUrl !== session.issuer + '/logout')) session = null
+  function usable(value) {
+    return value && value.issuer === settings().core && value.clientId === settings().clientId &&
+      text(value.access) && text(value.sub) && Number.isFinite(value.expires) &&
+      value.tokenUrl === value.issuer + '/token' &&
+      (!value.idToken || text(value.idToken)) &&
+      (!value.logoutUrl || value.logoutUrl === value.issuer + '/logout')
+  }
+  if (!usable(session)) session = null
 
   function save(next) {
     session = next
@@ -127,6 +132,12 @@ function ssoManager({ settings, language, theme, request, open, vault, done, end
             redirect_uri: listener.redirectUri, code_verifier: verifier
           })
           if (flow !== attempt || settings().core !== core || settings().clientId !== clientId) return
+          try {
+            const claims = next.idToken ? idClaims(next.idToken, { ...grant, nonce: undefined, sub: next.sub }) : {}
+            next.email = typeof claims.email === 'string' ? claims.email : ''
+            next.displayName = typeof claims.name === 'string' ? claims.name : next.email
+            next.avatarUrl = typeof claims.picture === 'string' ? claims.picture : ''
+          } catch {}
           save(next)
           ok = true
         } catch {}
@@ -196,7 +207,13 @@ function ssoManager({ settings, language, theme, request, open, vault, done, end
     if (!cleared) throw new Error('logoutStorageFailed')
     return confirmed
   }
-  return { signIn, signOut, token, forget, cancel, signedIn: () => !!active() }
+  function reload() {
+    cancel()
+    session = vault.read()
+    if (!usable(session)) session = null
+    return !!active()
+  }
+  return { signIn, signOut, token, forget, cancel, reload, signedIn: () => !!active(), session: () => session }
 }
 
 module.exports = { createRequest, discoverCore, pkce, idClaims, ssoManager }

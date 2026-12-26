@@ -2,6 +2,7 @@ const { generator } = require('./generator')
 const { builder } = require('./builder')
 const { download } = require('./downloads')
 const { currentRepo, settings } = require('./store')
+const { normalizeBlastoUrl } = require('../shared/blasto-url')
 const { listGitHubRepos, createGitHubRepo, listCoreRepos, createCoreRepo } = require('./repos')
 const { catalogs, negotiate } = require('../shared/i18n')
 const { TARGETS } = require('../shared/project')
@@ -10,9 +11,20 @@ const { listInput, createInput } = require('../shared/repos')
 const labels = Object.fromEntries(Object.entries(TARGETS).map(([id, value]) => [id, value.label]))
 const safeErrors = new Set(['invalidProject', 'invalidInput', 'needAuth', 'needGitHub', 'timedOut',
   'checksumFailed', 'invalidArchive', 'generationFailed', 'busy', 'cancelled', 'logoutStorageFailed',
-  'reposFailed', 'createRepoFailed', 'githubAuthFailed'])
+  'reposFailed', 'createRepoFailed', 'githubAuthFailed', 'invalidBlastoUrl', 'connectionFailed',
+  'authFailed', 'accountMissing'])
 
-function controller({ store, github, sso, githubAuth, languages, appearance, downloads, show, emit, update, request = fetch }) {
+function publicAccounts(accounts) {
+  return (accounts?.publicAccounts?.() || []).map(account => ({
+    id: account.id, baseUrl: account.baseUrl, coreUrl: account.coreUrl, email: account.email,
+    displayName: account.displayName, avatarUrl: '', addedAt: account.addedAt, lastUsedAt: account.lastUsedAt
+  }))
+}
+
+function controller({
+  store, github, sso, githubAuth, accounts, languages, appearance, downloads, show, emit, update,
+  request = fetch, restoreSession = () => {}
+}) {
   let project, builds, active
   const fetching = new Map()
   const language = () => negotiate(store.get().language, languages)
@@ -35,7 +47,10 @@ function controller({ store, github, sso, githubAuth, languages, appearance, dow
       ...store.get(), language: language(), labels, messages: catalogs[language()],
       host: Object.keys(TARGETS).find(key => TARGETS[key].platform === process.platform),
       hasToken: !!credentials(), hasGitHub: !!savedToken(), persistent: github.secure(), signedIn: sso.signedIn(),
-      githubSigningIn: !!githubAuth?.pending(), githubUserCode: githubAuth?.userCode() || null
+      githubSigningIn: !!githubAuth?.pending(), githubUserCode: githubAuth?.userCode() || null,
+      lastBlastoUrl: store.get().lastBlastoUrl || '',
+      accounts: publicAccounts(accounts),
+      activeAccount: accounts?.publicActive?.() ? { ...accounts.publicActive(), avatarUrl: '' } : null
     }
   }
   function reset() {
@@ -149,9 +164,41 @@ function controller({ store, github, sso, githubAuth, languages, appearance, dow
     emit({ kind: 'clearBuild' })
     return snapshot()
   }
+  async function signIn(input) {
+    const url = typeof input === 'string' ? input : input?.url
+    const origin = normalizeBlastoUrl(url)
+    if (!origin) throw new Error('invalidBlastoUrl')
+    store.setCore(origin)
+    const started = await sso.signIn()
+    if (!started) throw new Error('connectionFailed')
+    return true
+  }
+  async function switchAccount(input) {
+    const id = typeof input === 'string' ? input : input?.id
+    if (typeof id !== 'string' || !id || id.length > 2400) throw new Error('invalidInput')
+    if (!accounts?.snapshot().accounts.some(account => account.id === id)) throw new Error('accountMissing')
+    accounts.setActive(id)
+    restoreSession()
+    return snapshot()
+  }
+  function addAccount() {
+    sso.cancel()
+    return snapshot()
+  }
+  async function signOut() {
+    try { return await sso.signOut() }
+    finally { restoreSession() }
+  }
+  async function signOutAll() {
+    const current = sso.signedIn()
+    if (current) await sso.signOut()
+    accounts?.clear()
+    restoreSession()
+    return snapshot()
+  }
   const actions = {
     state: snapshot, save, preferences, models, listRepos, createRepo,
-    signIn: () => sso.signIn(), cancelSignIn: () => sso.cancel(), signOut: () => sso.signOut(),
+    signIn, cancelSignIn: () => sso.cancel(), signOut, signOutAll, switchAccount, addAccount,
     signInGitHub, cancelGitHubSignIn, signOutGitHub,
     generate: input => generate(input, false), refine: input => generate(input, true),
     build, download: saveBinary, cancel: () => active?.abort(), update: () => update(true)
@@ -162,7 +209,8 @@ function controller({ store, github, sso, githubAuth, languages, appearance, dow
       return { value: await actions[name](input) }
     } catch (error) {
       const fallback = {
-        signIn: 'authFailed', signOut: 'logoutFailed', generate: 'generationFailed', refine: 'generationFailed',
+        signIn: 'authFailed', signOut: 'logoutFailed', signOutAll: 'logoutFailed',
+        switchAccount: 'accountMissing', generate: 'generationFailed', refine: 'generationFailed',
         build: 'buildFailed', download: 'downloadFailed', models: 'modelsFailed', save: 'settingsFailed',
         listRepos: 'reposFailed', createRepo: 'createRepoFailed',
         signInGitHub: 'githubAuthFailed', signOutGitHub: 'githubAuthFailed'
