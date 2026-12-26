@@ -77,6 +77,13 @@ test('persistence only keeps validated public settings and secrets require OS-ba
   assert.equal(settings({ ...defaults, lastBlastoUrl: 'core.example' }).lastBlastoUrl, 'https://core.example')
   assert.equal(settings({ ...defaults, lastBlastoUrl: 'http://localhost:7474' }).core, 'http://localhost:7474')
   assert.equal(settings({ ...defaults, lastBlastoUrl: 'http://core.example' }).lastBlastoUrl, '')
+  const { repo, theme, language, lastBlastoUrl } = { ...defaults, theme: 'dark', lastBlastoUrl: 'https://core.example' }
+  const kept = { repo, language, theme, lastBlastoUrl }
+  for (const old of [{ core: 'https://old.example', clientId: 'other' }, { core: '' }, { clientId: 'other' }]) {
+    fs.writeFileSync(file, JSON.stringify({ ...kept, ...old }))
+    assert.equal(createStore(file).get().core, 'https://core.example')
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), kept)
+  }
   for (const patch of [{ repo: 'x/../a' }, { theme: 'custom' }]) {
     assert.throws(() => settings({ ...defaults, ...patch }))
   }
@@ -140,8 +147,9 @@ test('main keeps a repository-bound GitHub credential scoped, filters errors and
 
 test('a saved former default repository loads as the renamed one and other repositories stay unchanged', t => {
   const file = path.join(temp(t), 'settings.json')
+  const { core, clientId, ...saved } = defaults
   const load = repo => {
-    fs.writeFileSync(file, JSON.stringify({ ...defaults, language: 'es', repo }))
+    fs.writeFileSync(file, JSON.stringify({ ...saved, language: 'es', repo }))
     return createStore(file)
   }
   for (const repo of ['blastoinc/app-quick-desktop', 'BlastoInc/App-Quick-Desktop']) {

@@ -39,8 +39,12 @@ function atomic(file, bytes) {
 
 function createStore(file) {
   let state = defaults
-  try { state = settings(JSON.parse(fs.readFileSync(file, 'utf8'))) }
-  catch (error) {
+  let leftover = false
+  try {
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'))
+    state = settings(raw)
+    leftover = Object.hasOwn(raw, 'core') || Object.hasOwn(raw, 'clientId')
+  } catch (error) {
     if (error.code !== 'ENOENT') fs.renameSync(file, file + '.broken-' + Date.now())
   }
   function persist() {
@@ -48,6 +52,8 @@ function createStore(file) {
       repo: state.repo, language: state.language, theme: state.theme, lastBlastoUrl: state.lastBlastoUrl
     }))
   }
+  // Older versions stored a Core URL and client ID here. If the file cannot be rewritten, the next save removes them.
+  if (leftover) try { persist() } catch {}
   function save(patch) {
     const next = settings({ ...state, ...patch })
     state = next

@@ -12,16 +12,16 @@ const { temp } = require('./fixtures')
 test('shared account paths follow the OS Blasto directory and the test override', () => {
   assert.equal(sharedAccountsPath({
     platform: 'darwin', homedir: '/Users/chris', env: {}
-  }), '/Users/chris/Library/Application Support/Blasto/shared-accounts.json')
+  }), path.join('/Users/chris', 'Library', 'Application Support', 'Blasto', 'shared-accounts.json'))
   assert.equal(sharedAccountsPath({
     platform: 'win32', homedir: 'C:\\Users\\chris', env: { APPDATA: 'C:\\Users\\chris\\AppData\\Roaming' }
   }), path.join('C:\\Users\\chris\\AppData\\Roaming', 'Blasto', 'shared-accounts.json'))
   assert.equal(sharedAccountsPath({
     platform: 'linux', homedir: '/home/chris', env: {}
-  }), '/home/chris/.config/Blasto/shared-accounts.json')
+  }), path.join('/home/chris', '.config', 'Blasto', 'shared-accounts.json'))
   assert.equal(sharedAccountsPath({
     platform: 'linux', homedir: '/home/chris', env: { XDG_CONFIG_HOME: '/tmp/xdg' }
-  }), '/tmp/xdg/Blasto/shared-accounts.json')
+  }), path.join('/tmp/xdg', 'Blasto', 'shared-accounts.json'))
   assert.equal(sharedAccountsPath({
     env: { BLASTO_SHARED_ACCOUNTS_PATH: '/tmp/custom/shared-accounts.json' }
   }), '/tmp/custom/shared-accounts.json')
