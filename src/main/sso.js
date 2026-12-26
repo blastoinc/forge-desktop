@@ -197,7 +197,11 @@ function ssoManager({ settings, language, theme, request, open, vault, done, end
     previous = taken || previous
     try {
       const next = await exchange(request, previous, { grant_type: 'refresh_token', refresh_token: previous.refresh })
-      if (session !== previous || !active()) return null
+      if (session !== previous || !active()) {
+        // Core has already replaced the old tokens, so the account that was open keeps the new ones.
+        vault.keep?.(next, previous.refresh)
+        return null
+      }
       save(next, true)
       return next.access
     } catch (error) {
