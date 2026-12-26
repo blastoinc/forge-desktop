@@ -65,10 +65,6 @@
         <div class="row"><h3 id="targetTitle" data-text="targets"></h3><button type="button" id="all" class="link" data-text="selectAll"></button></div>
         <div id="targets" role="group" aria-labelledby="targetTitle"></div>
       </section>
-      <div class="models">
-        <label for="model" data-text="model"></label>
-        <div class="select"><svg><use href="#layers"/></svg><select id="model"></select><svg class="chevron"><use href="#down"/></svg></div>
-      </div>
       <button class="primary" id="generate"><svg><use href="#spark"/></svg><span data-text="generate"></span></button>
     </form>
 
@@ -113,9 +109,7 @@
       </section>
 
       <section class="panel builds">
-        <div class="row"><h2><svg><use href="#box"/></svg><span data-text="buildPanel"></span></h2>
-          <label class="check"><input type="checkbox" id="sign" checked><span data-text="sign"></span></label>
-        </div>
+        <div class="row"><h2><svg><use href="#box"/></svg><span data-text="buildPanel"></span></h2></div>
         <div id="results" aria-live="polite"></div>
         <div class="row buildAction">
           <p id="buildHint"></p>
@@ -128,9 +122,6 @@
   <dialog id="drawer" aria-labelledby="settingsTitle">
     <form id="config">
       <div class="row"><h2 id="settingsTitle" data-text="settings"></h2><button type="button" class="icon" id="close" data-label="close"><svg><use href="#cross"/></svg></button></div>
-      <h3>Blasto Core</h3>
-      <label><span data-text="core"></span><input id="core" type="url" required></label>
-      <label><span data-text="client"></span><input id="client" required maxlength="100"></label>
       <h3>GitHub Actions</h3>
       <label class="repoField"><span data-text="repo"></span>
         <div class="repoPicker">
@@ -145,8 +136,11 @@
         <label class="check"><input type="checkbox" id="newRepoPrivate" checked><span data-text="repoPrivate"></span></label>
         <button type="button" id="confirmCreateRepo" data-text="createRepoConfirm"></button>
       </div>
-      <label><span data-text="token"></span><input id="token" type="password" autocomplete="off" maxlength="512"></label>
-      <label id="removeLabel" class="check"><input type="checkbox" id="remove"><span data-text="remove"></span></label>
+      <p id="githubStatus"></p>
+      <p id="githubCode" hidden></p>
+      <button type="button" id="githubAuth" data-text="signInGitHub"></button>
+      <button type="button" id="githubCancel" data-text="cancelGitHubSignIn" hidden></button>
+      <button type="button" id="githubOut" data-text="signOutGitHub" hidden></button>
       <p data-text="permissions"></p>
       <p class="storage"><svg><use href="#shield"/></svg><span></span></p>
       <p id="configError" role="alert"></p>

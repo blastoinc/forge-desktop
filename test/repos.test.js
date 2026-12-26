@@ -26,7 +26,8 @@ test('repo listing keeps owner/name values and filters them live', () => {
   assert.equal(filterRepos(repos, '').length, 3)
   assert.deepEqual(filterRepos(repos, 'missing'), [])
   assert.throws(() => createInput({ name: '../x' }))
-  assert.deepEqual(createInput({ name: 'demo' }), { name: 'demo', org: '', private: true, token: '' })
+  assert.deepEqual(createInput({ name: 'demo' }), { name: 'demo', org: '', private: true })
+  assert.throws(() => createInput({ name: 'demo', token: 'abc' }))
 })
 
 test('GitHub token listing paginates user repos and create uses the user or org route', async () => {
@@ -134,6 +135,8 @@ test('settings keep a typed repository field and an inline create form', () => {
   assert.match(html, /id="repo"/)
   assert.match(html, /id="repoList"/)
   assert.match(html, /id="createRepo"/)
+  assert.match(html, /id="githubAuth"/)
+  assert.doesNotMatch(html, /id="(sign|token|model|core|client|remove)"/)
   assert.match(html, /id="newRepoPrivate"[^>]*checked/)
   assert.match(html, /role="combobox"/)
   assert.match(ui, /listRepos/)

@@ -1,5 +1,4 @@
 const fs = require('node:fs')
-const { coreOrigin } = require('./security')
 const { PREFERENCES } = require('../shared/theme')
 
 const defaults = {
@@ -19,10 +18,9 @@ function validRepo(value) {
 }
 
 function settings(raw) {
-  const { core, clientId, repo, language, theme } = raw
-  if (!coreOrigin(core) || !validRepo(repo) || typeof clientId !== 'string' || !/^[\w.-]{1,100}$/.test(clientId) ||
-      !PREFERENCES.includes(theme) || !['en', 'es', 'auto'].includes(language)) throw new Error('settings')
-  return { core: coreOrigin(core), clientId, repo: currentRepo(repo), language, theme }
+  const { repo, language, theme } = raw || {}
+  if (!validRepo(repo) || !PREFERENCES.includes(theme) || !['en', 'es', 'auto'].includes(language)) throw new Error('settings')
+  return { core: defaults.core, clientId: defaults.clientId, repo: currentRepo(repo), language, theme }
 }
 
 function atomic(file, bytes) {

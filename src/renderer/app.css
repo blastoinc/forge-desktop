@@ -146,6 +146,7 @@ dialog::backdrop { background: var(--blasto-scrim) }
 #createRepo { justify-content: flex-start; padding: 0 }
 #createRepoForm { display: grid; gap: 10px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--alt) }
 #confirmCreateRepo { justify-self: start }
+#githubCode { font: 18px var(--blasto-font-mono); letter-spacing: .08em; color: var(--ink); text-align: center }
 .storage { padding: 10px; background: var(--alt); border-radius: 10px; font-size: 12px }
 #configError { color: var(--blasto-danger-text) }
 #configError:empty { display: none }

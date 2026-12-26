@@ -63,21 +63,17 @@ function createdRepo(data, fallback) {
 function createInput(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('invalidInput')
   const keys = Object.keys(input)
-  if (keys.some(key => !['name', 'org', 'private', 'token'].includes(key))) throw new Error('invalidInput')
+  if (keys.some(key => !['name', 'org', 'private'].includes(key))) throw new Error('invalidInput')
   const name = typeof input.name === 'string' ? input.name.trim() : ''
   const org = input.org == null || input.org === '' ? '' : typeof input.org === 'string' ? input.org.trim() : null
   if (!validName(name) || org === null || (org && !validOwner(org))) throw new Error('invalidInput')
   if (input.private != null && typeof input.private !== 'boolean') throw new Error('invalidInput')
-  if (input.token != null && input.token !== '' && !validToken(input.token)) throw new Error('invalidInput')
-  return { name, org, private: input.private !== false, token: input.token || '' }
+  return { name, org, private: input.private !== false }
 }
 
 function listInput(input) {
-  if (input == null) return { token: '' }
-  if (typeof input !== 'object' || Array.isArray(input)) throw new Error('invalidInput')
-  if (Object.keys(input).some(key => key !== 'token')) throw new Error('invalidInput')
-  if (input.token != null && input.token !== '' && !validToken(input.token)) throw new Error('invalidInput')
-  return { token: input.token || '' }
+  if (input == null) return
+  if (typeof input !== 'object' || Array.isArray(input) || Object.keys(input).length) throw new Error('invalidInput')
 }
 
 module.exports = {

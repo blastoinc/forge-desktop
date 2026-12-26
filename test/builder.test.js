@@ -30,7 +30,7 @@ test('dispatches validated payload and polls one run, preserving a successful ta
           { name: 'Compile ' + linux, conclusion: 'failure' }
         ] })
       case '/runs/321/artifacts?per_page=100': return Response.json({ artifacts: items })
-      case '/artifacts/2/zip': return new Response(await archive([['build-manifest.json', JSON.stringify(manifest())]]))
+      case '/artifacts/2/zip': return new Response(await archive([['build-manifest.json', JSON.stringify(manifest(windows, true))]]))
       default: assert.fail('Unexpected action route')
     }
   }
@@ -73,9 +73,10 @@ test('204 dispatch matches the unique run title, never the latest unrelated run'
 
 test('manifest validation binds filename, target, type, version, size, digest, timestamp and signer', () => {
   const valid = manifest()
-  assert.deepEqual(parseManifest(valid, windows, options), valid)
+  assert.throws(() => parseManifest(valid, windows, options), /invalidArchive/)
   const signed = { ...valid, signer: 'Blasto Inc.', signing_status: 'signed' }
   assert.deepEqual(parseManifest(signed, windows, options), signed)
+  assert.deepEqual(parseManifest(valid, windows, { ...options, sign: false }), valid)
   assert.throws(() => parseManifest(signed, windows, { ...options, sign: false }))
   for (const patch of [{ target: linux }, { filename: '../hello.exe' }, { filename: 'other.exe' }, { size: 0 },
     { size: 1.5 }, { size: 1e10 }, { sha256: 'z'.repeat(64) }, { built_at: 'yesterday' }, { app_type: 'desktop' },

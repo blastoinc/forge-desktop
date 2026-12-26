@@ -10,20 +10,20 @@ const { listInput, createInput } = require('../shared/repos')
 const labels = Object.fromEntries(Object.entries(TARGETS).map(([id, value]) => [id, value.label]))
 const safeErrors = new Set(['invalidProject', 'invalidInput', 'needAuth', 'needGitHub', 'timedOut',
   'checksumFailed', 'invalidArchive', 'generationFailed', 'busy', 'cancelled', 'logoutStorageFailed',
-  'reposFailed', 'createRepoFailed'])
+  'reposFailed', 'createRepoFailed', 'githubAuthFailed'])
 
-function controller({ store, github, sso, languages, appearance, downloads, show, emit, update, request = fetch }) {
+function controller({ store, github, sso, githubAuth, languages, appearance, downloads, show, emit, update, request = fetch }) {
   let project, builds, active
   const fetching = new Map()
   const language = () => negotiate(store.get().language, languages)
+  const secret = () => github.read()
   const credentials = () => {
-    const secret = github.read()
-    return secret && currentRepo(secret.repo) === store.get().repo ? secret.token : null
+    const saved = secret()
+    if (!saved || typeof saved.token !== 'string' || !saved.token) return null
+    if (saved.repo && currentRepo(saved.repo) !== store.get().repo) return null
+    return saved.token
   }
-  const savedToken = () => github.read()?.token || null
-  function draftToken(value) {
-    return value || savedToken()
-  }
+  const savedToken = () => secret()?.token || null
   async function coreAccess() {
     if (!sso.signedIn()) return null
     const origin = store.get().core
@@ -34,26 +34,25 @@ function controller({ store, github, sso, languages, appearance, downloads, show
     return {
       ...store.get(), language: language(), labels, messages: catalogs[language()],
       host: Object.keys(TARGETS).find(key => TARGETS[key].platform === process.platform),
-      hasToken: !!credentials(), persistent: github.secure(), signedIn: sso.signedIn()
+      hasToken: !!credentials(), persistent: github.secure(), signedIn: sso.signedIn(),
+      githubSigningIn: !!githubAuth?.pending(), githubUserCode: githubAuth?.userCode() || null
     }
   }
   function reset() {
     active?.abort()
     for (const transfer of fetching.values()) transfer.abort()
+    githubAuth?.cancel()
     active = project = builds = null
     emit({ kind: 'reset' })
   }
   function save(input) {
     if (active || fetching.size) throw new Error('busy')
-    const { core, clientId, repo, token, remove } = input
-    if (typeof token !== 'string' || (token && !/^[\w.-]{1,512}$/.test(token)) || typeof remove !== 'boolean') {
+    if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(key => key !== 'repo')) {
       throw new Error('invalidInput')
     }
     const old = store.get()
-    const next = settings({ ...old, core, clientId, repo })
-    if (old.core !== next.core || old.clientId !== next.clientId) sso.forget()
-    if (old.repo !== next.repo || token || remove) {
-      github.save(token && !remove ? { repo: next.repo, token } : null)
+    const next = settings({ ...old, repo: input.repo })
+    if (old.repo !== next.repo) {
       builds = null
       emit({ kind: 'clearBuild' })
     }
@@ -76,8 +75,8 @@ function controller({ store, github, sso, languages, appearance, downloads, show
     return api.models()
   }
   async function listRepos(input) {
-    const { token } = listInput(input)
-    const githubToken = draftToken(token)
+    listInput(input)
+    const githubToken = savedToken()
     if (githubToken) return { source: 'github', repos: await listGitHubRepos(githubToken, request) }
     const session = await coreAccess()
     if (session) return { source: 'core', repos: await listCoreRepos(session.origin, session.access, request) }
@@ -85,7 +84,7 @@ function controller({ store, github, sso, languages, appearance, downloads, show
   }
   async function createRepo(input) {
     const options = createInput(input)
-    const githubToken = draftToken(options.token)
+    const githubToken = savedToken()
     if (githubToken) return createGitHubRepo(options, githubToken, request)
     const session = await coreAccess()
     if (session) return createCoreRepo(options, session.origin, session.access, request)
@@ -104,19 +103,22 @@ function controller({ store, github, sso, languages, appearance, downloads, show
     return exclusive(async signal => {
       const current = refine ? project : null
       if (refine && !current) throw new Error('invalidInput')
-      const next = await core(signal).generate({ ...input, type: current?.type ?? input.type },
-        data => emit({ kind: 'generation', ...data }), current)
+      if (!input || typeof input !== 'object') throw new Error('invalidInput')
+      const next = await core(signal).generate({
+        description: input.description, type: current?.type ?? input.type, targets: input.targets
+      }, data => emit({ kind: 'generation', ...data }), current)
       signal.throwIfAborted()
       project = next
       builds = null
       return { name: next.name, type: next.type, files: next.files }
     })
   }
-  function build({ targets, sign }) {
+  function build(input) {
     return exclusive(async signal => {
-      if (!project) throw new Error('invalidInput')
+      if (!project || !input || typeof input !== 'object') throw new Error('invalidInput')
+      const { targets } = input
       builds = builder({ repo: store.get().repo, token: credentials(), request, signal })
-      await builds.build(project, { targets, sign }, data => emit({ kind: 'build', ...data }))
+      await builds.build(project, { targets, sign: true }, data => emit({ kind: 'build', ...data }))
     })
   }
   async function saveBinary(target) {
@@ -131,9 +133,26 @@ function controller({ store, github, sso, languages, appearance, downloads, show
       show(file)
     } finally { fetching.delete(target) }
   }
+  async function signInGitHub() {
+    if (!githubAuth) throw new Error('githubAuthFailed')
+    return githubAuth.signIn()
+  }
+  function cancelGitHubSignIn() {
+    githubAuth?.cancel()
+    return snapshot()
+  }
+  function signOutGitHub() {
+    if (active || fetching.size) throw new Error('busy')
+    githubAuth?.signOut()
+    if (!githubAuth) github.save(null)
+    builds = null
+    emit({ kind: 'clearBuild' })
+    return snapshot()
+  }
   const actions = {
     state: snapshot, save, preferences, models, listRepos, createRepo,
     signIn: () => sso.signIn(), cancelSignIn: () => sso.cancel(), signOut: () => sso.signOut(),
+    signInGitHub, cancelGitHubSignIn, signOutGitHub,
     generate: input => generate(input, false), refine: input => generate(input, true),
     build, download: saveBinary, cancel: () => active?.abort(), update: () => update(true)
   }
@@ -145,7 +164,8 @@ function controller({ store, github, sso, languages, appearance, downloads, show
       const fallback = {
         signIn: 'authFailed', signOut: 'logoutFailed', generate: 'generationFailed', refine: 'generationFailed',
         build: 'buildFailed', download: 'downloadFailed', models: 'modelsFailed', save: 'settingsFailed',
-        listRepos: 'reposFailed', createRepo: 'createRepoFailed'
+        listRepos: 'reposFailed', createRepo: 'createRepoFailed',
+        signInGitHub: 'githubAuthFailed', signOutGitHub: 'githubAuthFailed'
       }[name] || 'invalidInput'
       const code = error.name === 'AbortError' ? 'cancelled' :
         safeErrors.has(error.message) ? error.message : fallback

@@ -15,9 +15,10 @@ const [windows, mac, linux] = Object.keys(TARGETS)
 const options = { name: project.name, type: 'cli', targets: [windows, mac, linux], version: VERSION, sign: true }
 const binary = Buffer.from('an example binary')
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
-function manifest(target = windows) {
+function manifest(target = windows, signed = false) {
   return {
-    signing_status: 'unsigned', signer: null, target, filename: filename(project.name, target),
+    signing_status: signed ? 'signed' : 'unsigned', signer: signed ? 'Blasto Inc.' : null,
+    target, filename: filename(project.name, target),
     sha256: hash(binary), size: binary.length, app_type: project.type, blasto_version: VERSION,
     built_at: new Date().toISOString()
   }

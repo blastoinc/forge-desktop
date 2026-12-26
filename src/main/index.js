@@ -3,9 +3,10 @@ const path = require('node:path')
 const { pathToFileURL } = require('node:url')
 const { autoUpdater } = require('electron-updater')
 const paths = require('./paths')
-const { preferences, guard, trustedSender } = require('./security')
+const { preferences, guard, trustedSender, githubDevice } = require('./security')
 const { createStore, createVault } = require('./store')
 const { createRequest, ssoManager } = require('./sso')
+const { githubAuthManager } = require('./github-auth')
 const { controller } = require('./controller')
 const { updates } = require('./updater')
 const { macMenu } = require('./menu')
@@ -41,8 +42,17 @@ function start() {
   })
   autoUpdater.logger = null
   const update = updates(autoUpdater, dialog, key => translator(language())(key), () => app.isPackaged)
+  const github = createVault(local('github.bin'), safeStorage)
+  const githubAuth = githubAuthManager({
+    settings: store.get, sso, vault: github, emit,
+    open: url => {
+      const target = githubDevice(url)
+      if (!target) throw new Error('githubAuthFailed')
+      return shell.openExternal(target)
+    }
+  })
   client = controller({
-    store, sso, github: createVault(local('github.bin'), safeStorage), languages, appearance,
+    store, sso, github, githubAuth, languages, appearance,
     downloads: app.getPath('downloads'), show: file => shell.showItemInFolder(file), emit, update
   })
   for (const name of client.channels) {
@@ -64,12 +74,12 @@ function start() {
     window.removeMenu()
     guard(window.webContents)
     window.once('ready-to-show', () => window?.show())
-    window.on('closed', () => { window = null; sso.cancel(); client.reset() })
+    window.on('closed', () => { window = null; sso.cancel(); githubAuth.cancel(); client.reset() })
     window.loadURL(page)
   }
   createWindow()
   app.on('activate', () => { if (!window) createWindow() })
-  app.on('before-quit', sso.cancel)
+  app.on('before-quit', () => { sso.cancel(); githubAuth.cancel() })
 }
 
 // Keep the storage identity from before the Blasto Forge rename. macOS Keychain and Linux secret
