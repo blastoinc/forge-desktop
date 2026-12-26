@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, nativeTheme, net, safeStorage, session } = require('electron')
+const { app, BrowserWindow, Menu, ipcMain, dialog, shell, nativeTheme, net, safeStorage, session } = require('electron')
 const path = require('node:path')
 const { pathToFileURL } = require('node:url')
 const { autoUpdater } = require('electron-updater')
@@ -8,6 +8,7 @@ const { createStore, createVault } = require('./store')
 const { createRequest, ssoManager } = require('./sso')
 const { controller } = require('./controller')
 const { updates } = require('./updater')
+const { macMenu } = require('./menu')
 const { canvas, applyNative } = require('../shared/theme')
 const { negotiate, translator } = require('../shared/i18n')
 
@@ -21,6 +22,7 @@ function start() {
   const appearance = value => applyNative(nativeTheme, value)
   const page = pathToFileURL(paths.page).href
   appearance(theme())
+  if (process.platform === 'darwin') macMenu(app, Menu, product)
 
   function emit(data) {
     const contents = window?.webContents
@@ -70,8 +72,13 @@ function start() {
   app.on('before-quit', sso.cancel)
 }
 
-// Keep the settings and sign-in folder from before the Blasto Forge rename.
-app.setPath('userData', path.join(app.getPath('appData'), 'Blasto Quick Desktop'))
+// Keep the storage identity from before the Blasto Forge rename. macOS Keychain and Linux secret
+// stores find the safeStorage key by app name, and Electron reads the name before app ready.
+// The explicit userData path keeps settings, session data and the instance lock in the same folder.
+const product = app.getName()
+const legacy = 'Blasto Quick Desktop'
+app.setName(legacy)
+app.setPath('userData', path.join(app.getPath('appData'), legacy))
 
 if (!app.requestSingleInstanceLock()) app.quit()
 else {

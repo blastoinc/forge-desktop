@@ -1,6 +1,9 @@
+// Windows titles an untitled dialog with the app name, which keeps its value from before the rename.
+const title = 'Blasto Forge Desktop'
+
 function updates(updater, dialog, translate, enabled, checked) {
   let manual = false
-  const message = key => dialog.showMessageBox({ message: translate(key), detail: checked?.(), buttons: [translate('ok')] })
+  const message = key => dialog.showMessageBox({ title, message: translate(key), detail: checked?.(), buttons: [translate('ok')] })
   updater.autoInstallOnAppQuit = false
   updater.allowDowngrade = false
   updater.allowPrerelease = false
@@ -17,7 +20,7 @@ function updates(updater, dialog, translate, enabled, checked) {
     manual = false
     if (!enabled()) return
     const { response } = await dialog.showMessageBox({
-      message: translate('ready'), detail: checked?.(), buttons: ['restart', 'later'].map(k => translate(k)), cancelId: 1
+      title, message: translate('ready'), detail: checked?.(), buttons: ['restart', 'later'].map(k => translate(k)), cancelId: 1
     })
     if (!response && enabled()) updater.quitAndInstall()
   })
