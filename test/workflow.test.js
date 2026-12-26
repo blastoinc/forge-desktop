@@ -151,7 +151,12 @@ test('runner and desktop agree on both signed and unsigned manifest fields and S
   for (const signed of [true, false]) {
     const data = manifest(dir, options, windows, signed)
     assert.equal(data.signer, signed ? 'Blasto Inc.' : null)
-    assert.deepEqual(parseManifest(JSON.parse(fs.readFileSync(path.join(dir, 'build-manifest.json'))), windows, options), data)
+    const parsed = () => parseManifest(JSON.parse(fs.readFileSync(path.join(dir, 'build-manifest.json'))), windows, { ...options, sign: signed })
+    if (signed) assert.deepEqual(parsed(), data)
+    else {
+      assert.deepEqual(parsed(), data)
+      assert.throws(() => parseManifest(data, windows, options), /invalidArchive/)
+    }
     assert.equal(fs.readFileSync(path.join(dir, 'SHA256SUMS'), 'utf8'), hash(binary) + '  hello.exe\n')
   }
 })

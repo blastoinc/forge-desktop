@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "app-quick-desktop",
   "repo": "blastoinc/forge-desktop",
-  "revision": 6,
+  "revision": 8,
   "purpose": "Generate, preview and refine small Blasto command-line tools and local desktop apps with Core. Build on GitHub Actions and save a verified executable for each requested platform.",
   "runtime": ["electron", "node", "github-actions"],
   "compatibility": {
@@ -16,22 +16,23 @@
     ]
   },
   "invariants": [
-    { "id": "desktop", "severity": "must", "rule": "src/renderer/index.html provides a composer, project preview, refinement, builds, downloads and settings. Settings includes a searchable GitHub repository picker with inline create and a manual owner/name fallback. Use Blasto UI 2.0.0 system, light and dark tokens. Support English and formal Spanish. Exclude U+2014." },
+    { "id": "desktop", "severity": "must", "rule": "src/renderer/index.html provides a composer, project preview, refinement, builds, downloads and settings. Settings includes a searchable GitHub repository picker with inline create, a manual owner/name fallback and GitHub sign-in. GitHub sign-out stays available while a GitHub credential is saved, even if that credential cannot build in the selected repository. GitHub sign-in requests time out and can be cancelled. The model is always Auto. Core URL and public client stay at the shipped defaults. Builds always request signing. Use Blasto UI 2.0.0 system, light and dark tokens. Support English and formal Spanish. Exclude U+2014." },
     { "id": "isolation", "severity": "must", "rule": "Only the local sandboxed main frame can invoke named actions. Enforce CSP, isolation and web security. Deny navigation, new windows, Node integration and renderer network access." },
     { "id": "routing", "severity": "must", "rule": "Submit kind code with work_type chat for a JSON response without a repository checkout. Read validated worker messages when a terminal result contains only status or metadata. After append, wait for a new answer, a changed project or an intervening active state." },
     { "id": "sources", "severity": "must", "rule": "Require blasto.toml and src/main.blasto. Validate files and parse TOML before dispatch and on the runner. The preview and all implicit or explicit entry points must use src/main.blasto. Only accept additional .blasto modules on safe relative paths, up to 64 files and 45000 bytes of canonical JSON." },
     { "id": "build", "severity": "must", "rule": "Build cli or desktop with blasto build --release using the official SHA256SUMS-verified compiler, default 0.7.0. Select x86_64-pc-windows-msvc, aarch64-apple-darwin or x86_64-unknown-linux-gnu." },
-    { "id": "signing", "severity": "must", "rule": "Compile without signing credentials. Only mark a build signed by Blasto Inc. after the platform verification passes. Signing disabled produces an explicitly unsigned artifact. Release signing is the default, and v* tags always sign. Use repository secrets and variables, not GitHub Actions environments. Windows signing uses Azure Artifact Signing with vars AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID, AZURE_SIGNING_ENDPOINT, AZURE_SIGNING_ACCOUNT and AZURE_CERTIFICATE_PROFILE. Optional secret AZURE_SIGNER_NAME, when set, must match the publisher exactly. Pin the verified Windows publisher into resources/app-update.yml before the prepackaged installer build. macOS signing uses secrets MACOS_CERTIFICATE_P12, MACOS_CERTIFICATE_PASSWORD and APPLE_API_KEY_P8, plus vars APPLE_API_KEY_ID, APPLE_API_ISSUER_ID and APPLE_TEAM_ID. Sign the DMG before notarization and verify it with codesign. If signing is requested and credentials are missing, fail closed with a clear error naming the missing secret or variable instead of shipping unsigned artifacts." },
+    { "id": "signing", "severity": "must", "rule": "Compile without signing credentials. Only mark a build signed by Blasto Inc. after the platform verification passes. Forge Desktop always requests signing and rejects an unsigned artifact. A manual workflow run may still set sign to false and then produce an explicitly unsigned artifact. Release signing is the default, and v* tags always sign. Use repository secrets and variables, not GitHub Actions environments. Windows signing uses Azure Artifact Signing with vars AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID, AZURE_SIGNING_ENDPOINT, AZURE_SIGNING_ACCOUNT and AZURE_CERTIFICATE_PROFILE. Optional secret AZURE_SIGNER_NAME, when set, must match the publisher exactly. Pin the verified Windows publisher into resources/app-update.yml before the prepackaged installer build. macOS signing uses secrets MACOS_CERTIFICATE_P12, MACOS_CERTIFICATE_PASSWORD and APPLE_API_KEY_P8, plus vars APPLE_API_KEY_ID, APPLE_API_ISSUER_ID and APPLE_TEAM_ID. Sign the DMG before notarization and verify it with codesign. If signing is requested and credentials are missing, fail closed with a clear error naming the missing secret or variable instead of shipping unsigned artifacts." },
     { "id": "integrity", "severity": "must", "rule": "Bind each build-manifest.json to its target, filename, app_type and blasto_version. Completed artifacts stay available for download after polling stops. Check size and SHA-256 before publishing the download. Never launch a generated binary." },
     { "id": "packaging", "severity": "must", "rule": "Ship only compiled dist-app files, runtime icon, package metadata and license. Check ASAR contents, disable downgrades and require explicit consent before installing updates." },
     { "id": "identity", "severity": "must", "rule": "Show the product name Blasto Forge Desktop to users. Before app ready and the single-instance lock, set the internal Electron app name and the userData folder to Blasto Quick Desktop. safeStorage finds its macOS Keychain and Linux secret store key by that name, so upgrades keep saved settings, the Core session and the GitHub token. Set native menu labels and dialog titles to the product name explicitly. Do not change either internal value without migrating the vaults." },
-    { "id": "default_repo", "severity": "must", "rule": "The default workflow repository is blastoinc/forge-desktop. Read blastoinc/app-quick-desktop, its name before the GitHub rename, as the current default in saved settings, Settings input and the repository bound to the saved GitHub token, ignoring case. GitHub redirects the former name and the app rejects API redirects. Leave every other repository unchanged. Build with a saved token only in the repository it was saved for." }
+    { "id": "default_repo", "severity": "must", "rule": "The default workflow repository is blastoinc/forge-desktop. Read blastoinc/app-quick-desktop, its name before the GitHub rename, as the current default in saved settings, Settings input and the repository bound to a saved GitHub credential, ignoring case. GitHub redirects the former name and the app rejects API redirects. Leave every other repository unchanged. A GitHub sign-in without a bound repository can build in the selected repository. Build with a repository-bound credential only in the repository it was saved for." }
   ],
   "architecture": {
     "boundaries": [
       "Use a local renderer and isolated preload. Keep requests, polling, workflow dispatch and verified downloads in main.",
       "Dispatch build-generated-app.yml on main via POST /repos/{owner}/{repo}/actions/workflows/build-generated-app.yml/dispatches. Poll workflow runs and jobs, list run artifacts and read artifact ZIPs through the GitHub REST API.",
-      "List repositories with GET /user/repos or GET /api/github/repos. Create a repository with POST /user/repos, POST /orgs/{org}/repos or POST /api/github/repos. Keep owner/name typing available when neither a GitHub token nor a Core session is present."
+      "List repositories with GET /user/repos or GET /api/github/repos. Create a repository with POST /user/repos, POST /orgs/{org}/repos or POST /api/github/repos. Keep owner/name typing available when neither a GitHub sign-in nor a Core session is present.",
+      "Start GitHub sign-in with POST /api/connectors/oauth/github/start, then complete GitHub device flow and open only https://github.com/login/device."
     ],
     "storage": {
       "durable_backends": ["Local settings JSON in the Blasto Quick Desktop userData folder", "OS-encrypted Core and GitHub vaults keyed to the Blasto Quick Desktop storage identity"],
@@ -39,11 +40,12 @@
       "worker_local_rules": ["Keep generated sources in memory until explicitly dispatched. Remove temporary download files on success and error."]
     },
     "auth": {
-      "mechanisms": ["Core public client PKCE S256", "GitHub Actions token"],
+      "mechanisms": ["Core public client PKCE S256", "GitHub device flow"],
       "rbac_scopes": ["openid profile email offline_access", "Actions read and write"],
       "mfa_methods": [],
       "invariants": [
         "Pin Core to the configured HTTPS origin. Use the system browser and a single-use http://127.0.0.1:{port}/auth/callback with state and nonce.",
+        "Use the shipped Core origin https://core.blasto.dev and public client quick-desktop. Ignore saved custom Core URL and client values.",
         "Use safeStorage or memory only. Never log or return credentials. Do not send GitHub credentials to artifact redirects."
       ]
     },
@@ -76,7 +78,7 @@
         { "method": "GET", "path": "/api/jobs/{id}", "required_response_fields": ["status", "events"] },
         { "method": "POST", "path": "/api/jobs/{id}/append", "required_request_fields": ["text"] }
       ],
-      "fallback_behavior": "Use the default Core model when the catalog is unavailable. Submit the existing project and new instructions in a follow-up task when append is refused. Preserve the last valid preview on failure."
+      "fallback_behavior": "Always omit model, provider and speed_mode so Core uses Auto. Submit the existing project and new instructions in a follow-up task when append is refused. Preserve the last valid preview on failure."
     },
     {
       "service": "core",
@@ -89,7 +91,17 @@
       "optional_endpoints": [
         { "method": "POST", "path": "/api/github/repos", "required_request_fields": ["name"] }
       ],
-      "fallback_behavior": "Keep the Settings repository field editable as owner/name when Core is signed out, listing fails, or create is unavailable. Prefer a configured GitHub token over the Core session."
+      "fallback_behavior": "Keep the Settings repository field editable as owner/name when Core is signed out, listing fails, or create is unavailable. Prefer a GitHub sign-in over the Core session."
+    },
+    {
+      "service": "core",
+      "interface": "core.connectors.v1",
+      "api_version": "v1",
+      "required_capabilities": [],
+      "required_endpoints": [
+        { "method": "POST", "path": "/api/connectors/oauth/github/start" }
+      ],
+      "fallback_behavior": "Keep an existing saved GitHub sign-in. If GitHub sign-in cannot start, show a short error and leave repository typing available."
     }
   ]
 }

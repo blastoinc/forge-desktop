@@ -5,7 +5,7 @@ const path = require('node:path')
 const os = require('node:os')
 const fs = require('node:fs')
 const { randomBytes } = require('node:crypto')
-const { preferences, coreOrigin, external, guard, trustedSender } = require('../src/main/security')
+const { preferences, coreOrigin, external, githubDevice, guard, trustedSender } = require('../src/main/security')
 const { createStore, createVault, settings, defaults } = require('../src/main/store')
 const { controller } = require('../src/main/controller')
 const { updates } = require('../src/main/updater')
@@ -27,6 +27,13 @@ test('only the configured HTTPS authorize endpoint can open externally', () => {
   }
   for (const bad of [url + '#x', core + '/other', 'https://core.example.evil/authorize?x',
     core + '/path/../authorize?x', 'mailto:hello', 'file:///tmp/x']) assert.equal(external(bad, core), null)
+  const device = 'https://github.com/login/device'
+  assert.equal(githubDevice(device), device)
+  assert.equal(githubDevice(device + '?user_code=ABCD-EFGH'), device + '?user_code=ABCD-EFGH')
+  for (const bad of [device + '#x', 'http://github.com/login/device', 'https://github.com/login/oauth/authorize',
+    'https://github.com.evil/login/device', 'https://github.com/login/device/../oauth', null]) {
+    assert.equal(githubDevice(bad), null)
+  }
 })
 
 test('local renderer is sandboxed, has CSP, denies navigation and requires a trusted main frame', () => {
@@ -62,7 +69,8 @@ test('persistence only keeps validated public settings and secrets require OS-ba
   store.save({ token: key, language: 'es' })
   assert.deepEqual(createStore(file).get(), { ...defaults, language: 'es' })
   assert.ok(!fs.readFileSync(file, 'utf8').includes(key))
-  for (const patch of [{ core: 'http://example.org' }, { clientId: '' }, { repo: 'x/../a' }, { theme: 'custom' }]) {
+  assert.deepEqual(settings({ ...defaults, core: 'https://evil.example', clientId: 'other' }), defaults)
+  for (const patch of [{ repo: 'x/../a' }, { theme: 'custom' }]) {
     assert.throws(() => settings({ ...defaults, ...patch }))
   }
   let sealed
@@ -96,22 +104,30 @@ test('a failed vault deletion still discards the in-memory credential', t => {
   assert.equal(vault.read(), null)
 })
 
-test('main keeps the GitHub token scoped to its repo, filters errors and rejects arbitrary downloads', async t => {
+test('main keeps a repository-bound GitHub credential scoped, filters errors and rejects arbitrary downloads', async t => {
   const store = createStore(path.join(temp(t), 'settings'))
   const token = randomBytes(24).toString('hex')
-  let saved
+  let saved = { repo: defaults.repo, token }
   const client = controller({
     store, github: { read: () => saved, save: value => { saved = value }, secure: () => true },
     sso: { signedIn: () => true, token: () => token }, languages: [], emit() {},
     request: () => { throw new Error(token) }
   })
-  const result = await client.invoke('save', { ...defaults, token, remove: false })
+  const result = await client.invoke('save', { repo: defaults.repo })
   assert.equal(result.value.hasToken, true)
+  assert.equal(result.value.core, defaults.core)
+  assert.equal(result.value.clientId, defaults.clientId)
   assert.ok(!JSON.stringify(result).includes(token))
+  assert.equal((await client.invoke('save', { ...defaults, token, remove: false })).error, 'invalidInput')
   assert.equal((await client.invoke('models')).error, 'modelsFailed')
   assert.equal((await client.invoke('download', 'file:///other')).error, 'invalidInput')
   assert.equal((await client.invoke('toString')).error, 'invalidInput')
-  await client.invoke('save', { ...defaults, repo: 'new/other', token: '', remove: false })
+  const moved = await client.invoke('save', { repo: 'new/other' })
+  assert.equal(moved.value.hasToken, false)
+  assert.equal(moved.value.hasGitHub, true)
+  assert.deepEqual(saved, { repo: defaults.repo, token })
+  const cleared = await client.invoke('signOutGitHub')
+  assert.equal(cleared.value.hasGitHub, false)
   assert.equal(saved, null)
 })
 
@@ -148,19 +164,34 @@ test('a GitHub token saved under the former default repository works only for th
   for (const [repo, secretRepo, expected] of [
     [former, former, true], [defaults.repo, former, true], [former, defaults.repo, true],
     ['new/other', former, false], [former, 'new/other', false], [defaults.repo, 'someone/app-quick-desktop', false],
-    [defaults.repo, undefined, false]
+    [defaults.repo, undefined, true]
   ]) assert.equal(await open(repo, secretRepo).hasToken(), expected, repo + ' with ' + secretRepo)
 
   const upgraded = open(former, former)
-  const input = { ...defaults, token: '', remove: false }
-  assert.equal((await upgraded.client.invoke('save', input)).value.hasToken, true)
+  assert.equal((await upgraded.client.invoke('save', { repo: defaults.repo })).value.hasToken, true)
   assert.equal(upgraded.saved().token, token)
-  const typed = await upgraded.client.invoke('save', { ...input, repo: former, token })
+  const typed = await upgraded.client.invoke('save', { repo: former })
   assert.equal(typed.value.repo, defaults.repo)
   assert.equal(typed.value.hasToken, true)
-  assert.deepEqual(upgraded.saved(), { repo: defaults.repo, token })
-  await upgraded.client.invoke('save', { ...input, repo: 'new/other' })
-  assert.equal(upgraded.saved(), null)
+  assert.deepEqual(upgraded.saved(), { repo: former, token })
+  const moved = await upgraded.client.invoke('save', { repo: 'new/other' })
+  assert.equal(moved.value.hasToken, false)
+  assert.equal(moved.value.hasGitHub, true)
+  assert.deepEqual(upgraded.saved(), { repo: former, token })
+})
+
+test('a GitHub sign-in without a bound repository works after the selected repository changes', async t => {
+  const store = createStore(path.join(temp(t), 'settings.json'))
+  const token = randomBytes(24).toString('hex')
+  let saved = { token }
+  const client = controller({
+    store, github: { read: () => saved, save: value => { saved = value }, secure: () => true },
+    sso: { signedIn: () => true }, languages: [], emit() {}
+  })
+  assert.equal((await client.invoke('state')).value.hasToken, true)
+  await client.invoke('save', { repo: 'new/other' })
+  assert.equal((await client.invoke('state')).value.hasToken, true)
+  assert.deepEqual(saved, { token })
 })
 
 test('the separate updater download rejection is handled once, with or without an error event', async () => {

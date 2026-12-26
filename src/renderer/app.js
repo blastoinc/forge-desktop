@@ -4,7 +4,6 @@ const $ = id => document.getElementById(id)
 const api = window.quick
 const results = new Map()
 let state, project, activity, toastTimer, loggingIn = false
-let models = [], modelRequest = 0
 let repos = [], repoSource = 'none', repoRequest = 0, repoIndex = -1
 let settingsSession = 0, creatingRepo = false
 const selected = () => [...$('targets').querySelectorAll('input:checked')].map(el => el.value)
@@ -37,7 +36,7 @@ function updateButtons() {
   const busy = !!activity
   const waiting = busy || [...results.values()].some(row => row.downloading)
   const targets = selected()
-  for (const id of ['generate', 'refine', 'build', 'settings', 'sign', 'types', 'all', 'example', 'model']) {
+  for (const id of ['generate', 'refine', 'build', 'settings', 'types', 'all', 'example']) {
     $(id).disabled = waiting
   }
   for (const el of $('targets').querySelectorAll('input')) el.disabled = waiting
@@ -52,6 +51,17 @@ function updateButtons() {
   $('generate').disabled ||= !targets.length
   $('refine').disabled ||= !targets.length
   $('buildHint').textContent = t(!project ? 'beforeBuild' : !state.hasToken ? 'needGitHub' : 'buildHint', { repo: state.repo })
+  if ($('githubAuth')) {
+    $('githubAuth').hidden = !!state.hasGitHub || !!state.githubSigningIn
+    $('githubAuth').disabled = waiting
+    $('githubCancel').hidden = !state.githubSigningIn
+    $('githubOut').hidden = !state.hasGitHub || !!state.githubSigningIn
+    $('githubOut').disabled = waiting
+    $('githubStatus').textContent = t(state.githubSigningIn ? 'githubSigningIn' :
+      state.hasToken ? 'githubConnected' : state.hasGitHub ? 'githubOtherRepo' : 'needGitHub')
+    $('githubCode').hidden = !state.githubUserCode
+    $('githubCode').textContent = state.githubUserCode ? t('githubCode', { code: state.githubUserCode }) : ''
+  }
   $('activity').hidden = !busy
   if (busy) {
     const detail = activity.events ? ' · ' + t('events', { count: activity.events }) : ''
@@ -88,29 +98,12 @@ function renderState(next) {
     }
   }
   for (const row of $('targets').children) row.querySelector('span').textContent = t(state.labels[row.lastChild.value])
-  renderModels()
   for (const data of results.values()) renderResult(data)
   updateButtons()
 }
 
-function renderModels() {
-  const chosen = $('model').value
-  $('model').replaceChildren(new Option(t('automatic'), ''))
-  models.forEach(({ provider, model }, index) => $('model').add(new Option(provider + ' / ' + model, String(index))))
-  if (models[chosen]) $('model').value = chosen
-}
-
 async function refresh() {
-  const sequence = ++modelRequest
   renderState(await call('state'))
-  models = []
-  renderModels()
-  try {
-    const catalog = await call('models')
-    if (sequence === modelRequest) { models = catalog; renderModels() }
-  } catch {
-    if (state.signedIn && sequence === modelRequest) notify('modelsFailed')
-  }
 }
 
 function filterRepos(list, query) {
@@ -163,9 +156,8 @@ function setRepoPicker(enabled) {
 
 async function loadRepos() {
   const sequence = ++repoRequest
-  const token = $('token').value.trim()
   try {
-    const result = await call('listRepos', token ? { token } : {})
+    const result = await call('listRepos')
     if (sequence !== repoRequest) return
     repoSource = result.source
     repos = Array.isArray(result.repos) ? result.repos : []
@@ -184,12 +176,7 @@ function showSettings() {
   settingsSession++
   creatingRepo = false
   $('confirmCreateRepo').disabled = false
-  $('core').value = state.core
-  $('client').value = state.clientId
   $('repo').value = state.repo
-  $('token').placeholder = state.hasToken ? t('tokenSaved') : ''
-  $('remove').checked = false
-  $('removeLabel').hidden = !state.hasToken
   $('configError').textContent = ''
   $('newRepoName').value = $('newRepoOrg').value = ''
   $('newRepoPrivate').checked = true
@@ -206,7 +193,6 @@ $('drawer').onclose = () => {
   settingsSession++
   creatingRepo = false
   $('confirmCreateRepo').disabled = false
-  $('token').value = ''
   hideRepoList()
   $('createRepoForm').hidden = true
 }
@@ -239,7 +225,6 @@ $('repo').onkeydown = event => {
     hideRepoList()
   }
 }
-$('token').onchange = () => loadRepos()
 $('createRepo').onclick = () => {
   hideRepoList()
   $('createRepoForm').hidden = false
@@ -248,7 +233,6 @@ $('createRepo').onclick = () => {
 $('confirmCreateRepo').onclick = async () => {
   if (creatingRepo) return
   $('configError').textContent = ''
-  const token = $('token').value.trim()
   const session = settingsSession
   const selectedRepo = $('repo').value
   creatingRepo = true
@@ -257,8 +241,7 @@ $('confirmCreateRepo').onclick = async () => {
     const created = await call('createRepo', {
       name: $('newRepoName').value.trim(),
       org: $('newRepoOrg').value.trim(),
-      private: $('newRepoPrivate').checked,
-      ...(token ? { token } : {})
+      private: $('newRepoPrivate').checked
     })
     if (session !== settingsSession || !$('drawer').open) return
     if (!repos.some(repo => repo.full_name === created.full_name)) repos.push(created)
@@ -280,15 +263,29 @@ $('confirmCreateRepo').onclick = async () => {
 for (const id of ['newRepoName', 'newRepoOrg']) {
   $(id).onkeydown = event => { if (event.key === 'Enter') event.preventDefault() }
 }
+$('githubAuth').onclick = async () => {
+  $('configError').textContent = ''
+  try {
+    if (!state.signedIn) throw new Error('needAuth')
+    const started = call('signInGitHub')
+    renderState({ ...state, githubSigningIn: true, githubUserCode: null })
+    await started
+    renderState(await call('state'))
+  } catch (error) { $('configError').textContent = t(errorKey(error)) }
+}
+$('githubCancel').onclick = async () => {
+  renderState(await call('cancelGitHubSignIn'))
+}
+$('githubOut').onclick = async () => {
+  try {
+    renderState(await call('signOutGitHub'))
+    loadRepos()
+  } catch (error) { $('configError').textContent = t(errorKey(error)) }
+}
 $('config').onsubmit = async event => {
   event.preventDefault()
-  const token = $('token').value.trim()
-  $('token').value = ''
   try {
-    const next = await call('save', {
-      core: $('core').value.trim(), clientId: $('client').value.trim(), repo: $('repo').value.trim(),
-      token, remove: $('remove').checked
-    })
+    const next = await call('save', { repo: $('repo').value.trim() })
     $('drawer').close()
     renderState(next)
     notify('saved')
@@ -368,7 +365,7 @@ async function generate(refine) {
   try {
     const description = $(refine ? 'refineText' : 'description').value
     preview(await call(refine ? 'refine' : 'generate', {
-      description, type: type(), targets: selected(), ...models[$('model').value]
+      description, type: type(), targets: selected()
     }))
   } catch (error) { notify(errorKey(error)) }
   finally { activity = null; updateButtons() }
@@ -420,7 +417,7 @@ $('build').onclick = async () => {
   $('results').replaceChildren()
   for (const target of targets) renderResult({ target, phase: 'queued' })
   updateButtons()
-  try { await call('build', { targets, sign: $('sign').checked }) }
+  try { await call('build', { targets }) }
   catch (error) {
     for (const data of results.values()) if (!data.manifest) renderResult({ ...data, phase: errorKey(error) })
     notify(errorKey(error))
@@ -433,6 +430,10 @@ api.subscribe(data => {
       loggingIn = false
       if (!data.ok) notify('authFailed')
       refresh()
+      break
+    case 'github':
+      if (!data.ok) notify('githubAuthFailed')
+      refresh().then(() => { if ($('drawer').open) loadRepos() })
       break
     case 'reset':
       loggingIn = false

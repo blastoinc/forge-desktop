@@ -35,7 +35,7 @@ test('main retains the last valid preview and hands only its checked artifact to
     if (pathname.endsWith('/artifacts')) {
       return Response.json({ artifacts: [{ name: 'manifest-' + linux, id: 12 }, { name: 'binary-' + linux, id: 13 }] })
     }
-    if (pathname.endsWith('/12/zip')) return new Response(await archive([['build-manifest.json', JSON.stringify(manifest(linux))]]))
+    if (pathname.endsWith('/12/zip')) return new Response(await archive([['build-manifest.json', JSON.stringify(manifest(linux, true))]]))
     if (pathname.endsWith('/13/zip')) return new Response(await archive([['hello', binary]]))
     assert.fail('Unexpected route')
   }
@@ -44,7 +44,8 @@ test('main retains the last valid preview and hands only its checked artifact to
     github: { read: () => github, save: value => { github = value }, secure: () => true },
     sso: { token: () => apiKey, signedIn: () => true }, emit: event => events.push(event), show: file => { shown = file }
   })
-  const state = await invoke('save', { ...defaults, token, remove: false })
+  github = { repo: defaults.repo, token }
+  const state = await invoke('save', { repo: defaults.repo })
   assert.equal(state.value.language, 'es')
   const query = { type: 'cli', targets: [linux], description: 'Say hello' }
   const preview = await invoke('generate', query)
@@ -107,7 +108,7 @@ test('stopping a partial build leaves the ready binary downloadable until the se
       })
       if (pathname.endsWith('/1/zip')) {
         polling = signal
-        return new Response(await archive([['build-manifest.json', JSON.stringify(manifest(linux))]]))
+        return new Response(await archive([['build-manifest.json', JSON.stringify(manifest(linux, true))]]))
       }
       assert.ok(pathname.endsWith('/2/zip'))
       if (transfer) client.reset()

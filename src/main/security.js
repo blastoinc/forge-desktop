@@ -21,6 +21,16 @@ function external(value, origin) {
   return null
 }
 
+function githubDevice(value) {
+  if (typeof value !== 'string' || /[\s\\#]/.test(value)) return null
+  try {
+    const url = new URL(value)
+    if (url.protocol === 'https:' && url.hostname === 'github.com' && !url.username && !url.password &&
+        url.pathname === '/login/device') return url.href
+  } catch {}
+  return null
+}
+
 function guard(contents) {
   for (const name of ['will-navigate', 'will-frame-navigate', 'will-redirect', 'will-attach-webview']) {
     contents.on(name, event => event.preventDefault())
@@ -33,4 +43,4 @@ function trustedSender(event, contents, page) {
     !!event.senderFrame && event.senderFrame === contents.mainFrame && event.senderFrame.url === page
 }
 
-module.exports = { preferences, coreOrigin, external, guard, trustedSender }
+module.exports = { preferences, coreOrigin, external, githubDevice, guard, trustedSender }

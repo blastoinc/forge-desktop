@@ -9,9 +9,9 @@ const workflow = '/workflows/build-generated-app.yml'
 const validId = value => Number.isSafeInteger(value) && value > 0
 
 function parseManifest(data, target, options) {
-  const signed = data?.signing_status === 'signed' && data.signer === SIGNER && options.sign
+  const signed = data?.signing_status === 'signed' && data.signer === SIGNER
   const unsigned = data?.signing_status === 'unsigned' && data.signer === null
-  if ((!signed && !unsigned) || data.target !== target || !options.targets.includes(target) ||
+  if ((options.sign ? !signed : !unsigned) || data.target !== target || !options.targets.includes(target) ||
       data.filename !== filename(options.name, target) || data.app_type !== options.type ||
       data.blasto_version !== options.version || typeof data.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(data.sha256) ||
       !validId(data.size) || data.size > MAX_BINARY || typeof data.built_at !== 'string' ||
