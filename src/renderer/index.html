@@ -34,7 +34,26 @@
   </svg>
   <header>
     <div class="brand"><img src="../../assets/icon-256.png" width="35" height="35" alt="">Blasto Forge</div>
-    <button id="auth"><svg><use href="#person"/></svg><span></span></button>
+    <div id="accountMenu" class="accountMenu" hidden>
+      <button type="button" id="accountButton" class="accountButton" data-label="accounts">
+        <span id="accountInitials" class="avatar"></span>
+      </button>
+      <div id="accountPopover" class="accountPopover" hidden>
+        <div class="accountCurrent">
+          <span id="accountCurrentInitials" class="avatar"></span>
+          <div>
+            <b id="accountName"></b>
+            <small id="accountEmail"></small>
+            <small id="accountHost"></small>
+          </div>
+        </div>
+        <div id="accountList"></div>
+        <button type="button" id="addAccount" class="accountAction" data-text="addAccount"></button>
+        <button type="button" id="linkDevice" class="accountAction" data-text="linkDevice"></button>
+        <button type="button" id="signOut" class="accountAction" data-text="signOut"></button>
+        <button type="button" id="signOutAll" class="accountAction" data-text="signOutAll" hidden></button>
+      </div>
+    </div>
     <div class="divider"></div>
     <label class="compact"><svg><use href="#world"/></svg>
       <select id="language" data-label="language"><option value="en">EN</option><option value="es">ES</option></select>
@@ -47,7 +66,47 @@
     </label>
     <button id="settings" class="icon" data-label="settings"><svg><use href="#settingsIcon"/></svg></button>
   </header>
-  <main>
+  <section id="login" class="login">
+    <div class="loginCard">
+      <img src="../../assets/icon-256.png" width="56" height="56" alt="">
+      <h1 data-text="loginTitle"></h1>
+      <p data-text="loginHint"></p>
+      <form id="loginForm" method="post">
+        <label>
+          <span data-text="blastoUrl"></span>
+          <input id="blastoUrl" name="url" maxlength="2048" autocomplete="url" data-placeholder="blastoUrlHint" required>
+        </label>
+        <p id="loginError" role="alert"></p>
+        <button class="primary" id="loginSubmit" type="submit"><span data-text="signInCore"></span></button>
+      </form>
+      <button type="button" id="loginQr" data-text="signInQr"></button>
+      <details id="moreOptions">
+        <summary data-text="moreOptions"></summary>
+        <form id="passwordForm" method="post">
+          <label>
+            <span data-text="username"></span>
+            <input id="username" name="username" maxlength="320" autocomplete="username">
+          </label>
+          <label>
+            <span data-text="password"></span>
+            <input id="password" name="password" type="password" maxlength="1024" autocomplete="current-password">
+          </label>
+          <button type="submit" id="passwordSubmit" data-text="signInPassword"></button>
+        </form>
+      </details>
+      <div id="qrPanel" hidden>
+        <p data-text="qrSignInHint"></p>
+        <svg id="qrImage" class="qrImage" role="img" data-label="qrImage"></svg>
+        <p id="qrCountdown"></p>
+        <button type="button" id="qrRefresh" data-text="qrRefresh"></button>
+        <button type="button" id="qrCancel" class="link" data-text="cancelSignIn"></button>
+      </div>
+      <button type="button" id="loginRetry" data-text="retry" hidden></button>
+      <button type="button" id="loginCancel" class="link" data-text="cancelSignIn" hidden></button>
+      <button type="button" id="loginBack" class="link" data-text="backToApp" hidden></button>
+    </div>
+  </section>
+  <main hidden>
     <form id="composer" class="panel">
       <h1><label for="description" data-text="title"></label></h1>
       <div class="prompt">
@@ -119,6 +178,14 @@
     </div>
   </main>
   <div id="toast" role="status" hidden><span></span><button class="icon" data-label="close"><svg><use href="#cross"/></svg></button></div>
+  <dialog id="linkDialog" aria-labelledby="linkTitle">
+    <div class="row"><h2 id="linkTitle" data-text="linkDevice"></h2><button type="button" class="icon" id="linkClose" data-label="close"><svg><use href="#cross"/></svg></button></div>
+    <p data-text="qrLinkHint"></p>
+    <svg id="linkQr" class="qrImage" role="img" data-label="qrImage"></svg>
+    <p id="linkCountdown"></p>
+    <p id="linkStatus" role="status"></p>
+    <button type="button" id="linkRefresh" data-text="qrRefresh"></button>
+  </dialog>
   <dialog id="drawer" aria-labelledby="settingsTitle">
     <form id="config">
       <div class="row"><h2 id="settingsTitle" data-text="settings"></h2><button type="button" class="icon" id="close" data-label="close"><svg><use href="#cross"/></svg></button></div>

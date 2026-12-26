@@ -3,6 +3,8 @@ const assert = require('node:assert/strict')
 const { githubAuthManager, clientIdFrom } = require('../src/main/github-auth')
 const { defaults } = require('../src/main/store')
 
+const core = 'https://core.example'
+const settings = () => ({ ...defaults, core })
 const access = 'core-session'
 const token = 'gho_exampletokenvalue'
 const clientId = 'Iv1.exampleclient'
@@ -36,7 +38,7 @@ test('GitHub sign-in uses Core, opens only the device page and stores the token'
   let saved = null
   let polls = 0
   const auth = githubAuthManager({
-    settings: () => defaults,
+    settings,
     sso: { signedIn: () => true, token: async () => access },
     vault: { save: value => { saved = value } },
     open: async url => { opened.push(url) },
@@ -44,7 +46,7 @@ test('GitHub sign-in uses Core, opens only the device page and stores the token'
     pause: async () => {},
     request: async (url, init) => {
       calls.push([url, init.method || 'GET', init.headers?.Authorization || null])
-      if (url === defaults.core + '/api/connectors/oauth/github/start') {
+      if (url === core + '/api/connectors/oauth/github/start') {
         assert.equal(init.method, 'POST')
         assert.equal(init.headers.Authorization, 'Bearer ' + access)
         assert.ok(init.signal)
@@ -80,13 +82,13 @@ test('broker GitHub start follows only the pinned OAuth hop', async () => {
   const opened = []
   let saved = null
   const auth = githubAuthManager({
-    settings: () => defaults,
+    settings,
     sso: { signedIn: () => true, token: async () => access },
     vault: { save: value => { saved = value } },
     open: async url => { opened.push(url) },
     pause: async () => {},
     request: async (url, init) => {
-      if (url === defaults.core + '/api/connectors/oauth/github/start') {
+      if (url === core + '/api/connectors/oauth/github/start') {
         return { ok: true, status: 200, headers: headers(), json: async () => ({ authorize_url: broker }) }
       }
       if (url === broker) {
@@ -110,14 +112,14 @@ test('broker GitHub start follows only the pinned OAuth hop', async () => {
 
 test('GitHub sign-in refuses a missing Core session, a bad device page and cancel', async () => {
   const unsigned = githubAuthManager({
-    settings: () => defaults, sso: { signedIn: () => false, token: async () => null },
+    settings, sso: { signedIn: () => false, token: async () => null },
     vault: { save() {} }, open: async () => {}, request: async () => assert.fail('No request expected')
   })
   await assert.rejects(unsigned.signIn(), /needAuth/)
 
   const opened = []
   const bad = githubAuthManager({
-    settings: () => defaults,
+    settings,
     sso: { signedIn: () => true, token: async () => access },
     vault: { save() { assert.fail('No token expected') } },
     open: async url => { opened.push(url) },
@@ -136,7 +138,7 @@ test('GitHub sign-in refuses a missing Core session, a bad device page and cance
 
   let polls = 0
   const pending = githubAuthManager({
-    settings: () => defaults,
+    settings,
     sso: { signedIn: () => true, token: async () => access },
     vault: { save() { assert.fail('No token expected') } },
     open: async () => {},
@@ -172,7 +174,7 @@ test('GitHub sign-in times out a stalled request and still honors cancel', async
   const keep = setTimeout(() => {}, 1000)
   try {
     const stalled = githubAuthManager({
-      settings: () => defaults,
+      settings,
       sso: { signedIn: () => true, token: async () => access },
       vault: { save() { assert.fail('No token expected') } },
       open: async () => {},
@@ -183,7 +185,7 @@ test('GitHub sign-in times out a stalled request and still honors cancel', async
     assert.equal(stalled.pending(), false)
 
     const pending = githubAuthManager({
-      settings: () => defaults,
+      settings,
       sso: { signedIn: () => true, token: async () => access },
       vault: { save() { assert.fail('No token expected') } },
       open: async () => {},

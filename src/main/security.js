@@ -1,22 +1,26 @@
+const { normalizeBlastoUrl } = require('../shared/blasto-url')
+
 const preferences = Object.freeze({
   contextIsolation: true, nodeIntegration: false, sandbox: true,
   webSecurity: true, spellcheck: true, webviewTag: false, navigateOnDragDrop: false
 })
 
 function coreOrigin(value) {
-  if (typeof value !== 'string' || !/^https:\/\/[^\s/?#@\\]+\/?$/i.test(value)) return null
-  try {
-    const url = new URL(value)
-    return url.href === url.origin + '/' ? url.origin : null
-  } catch { return null }
+  if (typeof value !== 'string') return null
+  const origin = normalizeBlastoUrl(value)
+  if (!origin) return null
+  const trimmed = value.trim()
+  return trimmed === origin || trimmed === origin + '/' ? origin : null
 }
 
 function external(value, origin) {
-  if (!coreOrigin(origin) || typeof value !== 'string' || /[\s\\#]/.test(value)) return null
+  const pinned = coreOrigin(origin)
+  if (!pinned || typeof value !== 'string' || /[\s\\#]/.test(value)) return null
   try {
     const url = new URL(value)
-    if (url.origin === origin && url.protocol === 'https:' && !url.username && !url.password &&
-        url.pathname === '/authorize' && value.startsWith(origin + '/authorize?')) return url.href
+    const localHttp = url.protocol === 'http:' && (url.hostname === 'localhost' || url.hostname === '127.0.0.1')
+    if (url.origin === pinned && (url.protocol === 'https:' || localHttp) && !url.username && !url.password &&
+        url.pathname === '/authorize' && value.startsWith(pinned + '/authorize?')) return url.href
   } catch {}
   return null
 }
@@ -43,4 +47,4 @@ function trustedSender(event, contents, page) {
     !!event.senderFrame && event.senderFrame === contents.mainFrame && event.senderFrame.url === page
 }
 
-module.exports = { preferences, coreOrigin, external, githubDevice, guard, trustedSender }
+module.exports = { preferences, coreOrigin, external, githubDevice, guard, trustedSender, normalizeBlastoUrl }
