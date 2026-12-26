@@ -4,19 +4,20 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { randomUUID } = require('node:crypto')
 const { controller } = require('../src/main/controller')
-const { createStore, defaults, core } = require('../src/main/store')
+const { createStore, defaults } = require('../src/main/store')
 const { decodePayload } = require('../src/shared/project')
 const { project, linux, windows, token, archive, binary, manifest, temp } = require('./fixtures')
 
 test('main retains the last valid preview and hands only its checked artifact to the downloader', async t => {
   const dir = temp(t)
   const store = createStore(path.join(dir, 'settings.json'))
+  store.setCore('https://core.example')
   const events = []
   const apiKey = randomUUID()
   let github, shown, submitted = 0
   const request = async (url, init) => {
     const { pathname } = new URL(url)
-    if (url.startsWith(core + '/')) {
+    if (url.startsWith(store.get().core + '/')) {
       assert.ok(!init.headers.Authorization || init.headers.Authorization === 'Bearer ' + apiKey)
       if (pathname === '/api/tasks/submit') return Response.json({ task_ids: ['job-' + ++submitted] })
       if (pathname === '/api/jobs/job-1') return Response.json({ status: 'review', output: project })
@@ -67,9 +68,11 @@ test('an install saved before the repository rename dispatches builds to the ren
   const file = path.join(dir, 'settings.json')
   const former = 'blastoinc/app-quick-desktop'
   fs.writeFileSync(file, JSON.stringify({ ...defaults, repo: former }))
+  const store = createStore(file)
+  store.setCore('https://core.example')
   const dispatched = []
   const { invoke } = controller({
-    store: createStore(file), downloads: dir, github: { read: () => ({ repo: former, token }) },
+    store, downloads: dir, github: { read: () => ({ repo: former, token }) },
     sso: { token: () => token }, emit() {},
     async request(url, { headers }) {
       const { pathname } = new URL(url)
@@ -90,8 +93,10 @@ test('stopping a partial build leaves the ready binary downloadable until the se
   const dir = temp(t)
   const targets = [linux, windows]
   let shown, polling, transfer
+  const store = createStore(path.join(temp(t), 'settings'))
+  store.setCore('https://core.example')
   const client = controller({
-    store: createStore(path.join(dir, 'settings')), downloads: dir, show: file => { shown = file },
+    store, downloads: dir, show: file => { shown = file },
     github: { read: () => ({ repo: defaults.repo, token }) }, sso: { token: () => token },
     emit(event) {
       if (event.phase === 'ready') client.invoke('cancel')
@@ -131,8 +136,10 @@ test('stopping a partial build leaves the ready binary downloadable until the se
 
 test('only one generation is active, and cancellation interrupts polling without submitting again', async t => {
   let submitted = 0
+  const store = createStore(path.join(temp(t), 'settings.json'))
+  store.setCore('https://core.example')
   const { invoke } = controller({
-    store: createStore(path.join(temp(t), 'settings.json')), sso: { token: () => token }, emit() {},
+    store, sso: { token: () => token }, emit() {},
     request: async url => {
       if (url.endsWith('/submit')) {
         submitted++

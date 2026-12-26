@@ -3,7 +3,8 @@
 const $ = id => document.getElementById(id)
 const api = window.quick
 const results = new Map()
-let state, project, activity, toastTimer, loggingIn = false
+let state, project, activity, toastTimer, loggingIn = false, addingAccount = false, loginFailed = false
+let qrChallenge = null, qrMode = null, qrTick = null, qrBusy = false
 let repos = [], repoSource = 'none', repoRequest = 0, repoIndex = -1
 let settingsSession = 0, creatingRepo = false
 const selected = () => [...$('targets').querySelectorAll('input:checked')].map(el => el.value)
@@ -40,12 +41,8 @@ function updateButtons() {
     $(id).disabled = waiting
   }
   for (const el of $('targets').querySelectorAll('input')) el.disabled = waiting
-  $('auth').disabled = waiting
-  $('auth').classList.toggle('connected', state.signedIn)
-  $('auth').querySelector('span').textContent = t(loggingIn ? 'signingIn' : state.signedIn ? 'connected' : 'signIn')
-  $('auth').querySelector('use').setAttribute('href', loggingIn ? '#cross' : '#person')
-  $('auth').title = t(loggingIn ? 'cancelSignIn' : state.signedIn ? 'signOut' : 'signIn')
-  $('auth').setAttribute('aria-label', $('auth').title)
+  renderAccounts()
+  renderLogin()
   $('all').textContent = t(targets.length === 3 ? 'clearAll' : 'selectAll')
   $('build').disabled ||= !project || !targets.length
   $('generate').disabled ||= !targets.length
@@ -67,6 +64,138 @@ function updateButtons() {
     const detail = activity.events ? ' · ' + t('events', { count: activity.events }) : ''
     $('activity').querySelector('span').textContent = t(activity.phase) + detail
   }
+}
+
+function initials(account) {
+  const source = (account?.displayName || account?.email || '?').trim()
+  const parts = source.split(/[\s@._-]+/).filter(Boolean)
+  return ((parts[0]?.[0] || '?') + (parts[1]?.[0] || '')).toUpperCase()
+}
+
+function hostOf(url) {
+  try { return new URL(url).host } catch { return url || '' }
+}
+
+function closeAccountMenu() {
+  $('accountPopover').hidden = true
+}
+
+function renderAccounts() {
+  const signedIn = !!state.signedIn && !addingAccount
+  $('accountMenu').hidden = !signedIn
+  if (!signedIn) {
+    closeAccountMenu()
+    return
+  }
+  const active = state.activeAccount || {}
+  $('accountInitials').textContent = initials(active)
+  $('accountCurrentInitials').textContent = initials(active)
+  $('accountName').textContent = active.displayName || active.email || t('connected')
+  $('accountEmail').textContent = active.email || ''
+  $('accountHost').textContent = hostOf(active.coreUrl || active.baseUrl || state.core)
+  const list = $('accountList')
+  list.replaceChildren()
+  for (const account of state.accounts || []) {
+    if (account.id === active.id) continue
+    const button = node('button')
+    button.type = 'button'
+    button.className = 'accountChoice'
+    const mark = node('span', initials(account))
+    mark.className = 'avatar'
+    const detail = node('div')
+    detail.append(node('b', account.displayName || account.email), node('small', account.email || ''), node('small', hostOf(account.coreUrl || account.baseUrl)))
+    button.append(mark, detail)
+    button.onclick = async () => {
+      closeAccountMenu()
+      try { renderState(await call('switchAccount', { id: account.id })) }
+      catch (error) { notify(errorKey(error)) }
+    }
+    list.append(button)
+  }
+  $('signOutAll').hidden = (state.accounts || []).length < 2
+}
+
+function drawQr(svg, challenge) {
+  const ns = 'http://www.w3.org/2000/svg'
+  svg.replaceChildren()
+  if (!challenge?.rows?.length) return
+  const size = challenge.size
+  const quiet = 4
+  const dim = size + quiet * 2
+  svg.setAttribute('viewBox', '0 0 ' + dim + ' ' + dim)
+  const background = document.createElementNS(ns, 'rect')
+  background.setAttribute('width', dim)
+  background.setAttribute('height', dim)
+  background.setAttribute('fill', '#fff')
+  svg.append(background)
+  for (let y = 0; y < size; y++) {
+    const row = challenge.rows[y] || ''
+    for (let x = 0; x < size; x++) {
+      if (row[x] !== '1') continue
+      const cell = document.createElementNS(ns, 'rect')
+      cell.setAttribute('x', x + quiet)
+      cell.setAttribute('y', y + quiet)
+      cell.setAttribute('width', '1')
+      cell.setAttribute('height', '1')
+      cell.setAttribute('fill', '#111')
+      svg.append(cell)
+    }
+  }
+}
+
+function countdownText(expiresAt) {
+  const seconds = Math.max(0, Math.ceil(((expiresAt || 0) - Date.now()) / 1000))
+  const locale = state.language === 'es' ? 'es-ES' : 'en-US'
+  return t('qrExpires', { seconds: new Intl.NumberFormat(locale).format(seconds) })
+}
+
+function stopQrTick() {
+  clearInterval(qrTick)
+  qrTick = null
+}
+
+function startQrTick() {
+  stopQrTick()
+  const paint = () => {
+    if (!qrChallenge) return stopQrTick()
+    const text = countdownText(qrChallenge.expiresAt)
+    if (qrMode === 'approve') $('qrCountdown').textContent = text
+    if (qrMode === 'link') $('linkCountdown').textContent = text
+  }
+  paint()
+  qrTick = setInterval(paint, 1000)
+}
+
+function clearQr() {
+  qrChallenge = null
+  qrMode = null
+  qrBusy = false
+  stopQrTick()
+  $('qrPanel').hidden = true
+  $('qrCountdown').textContent = ''
+  $('linkCountdown').textContent = ''
+  $('linkStatus').textContent = ''
+  if ($('linkDialog').open) $('linkDialog').close()
+}
+
+function renderLogin() {
+  const show = !state.signedIn || addingAccount
+  $('login').hidden = !show
+  document.querySelector('main').hidden = show
+  if (!$('blastoUrl').value) $('blastoUrl').value = state.lastBlastoUrl || ''
+  const waiting = loggingIn || qrBusy || (qrMode === 'approve' && !!qrChallenge)
+  $('loginSubmit').disabled = waiting
+  $('loginSubmit').querySelector('span').textContent = t(loggingIn ? 'signingIn' : 'signInCore')
+  $('loginQr').disabled = waiting
+  $('passwordSubmit').disabled = waiting
+  $('loginCancel').hidden = !loggingIn
+  $('loginRetry').hidden = !loginFailed || waiting
+  $('loginBack').hidden = !addingAccount || waiting
+  $('loginError').textContent = loginFailed ? t(loginFailed) : ''
+  $('qrPanel').hidden = !(qrMode === 'approve' && qrChallenge)
+  $('loginForm').hidden = qrMode === 'approve' && !!qrChallenge
+  $('loginQr').hidden = qrMode === 'approve' && !!qrChallenge
+  $('moreOptions').hidden = qrMode === 'approve' && !!qrChallenge
 }
 
 function renderState(next) {
@@ -296,25 +425,110 @@ $('update').onclick = () => call('update')
 $('language').onchange = $('theme').onchange = async () => {
   renderState(await call('preferences', { language: $('language').value, theme: $('theme').value }))
 }
-$('auth').onclick = async () => {
+async function startSignIn() {
+  loginFailed = false
+  loggingIn = true
+  clearQr()
+  updateButtons()
   try {
-    if (loggingIn) {
-      await call('cancelSignIn')
-      loggingIn = false
-      updateButtons()
-    } else if (state.signedIn) {
-      if (!await call('signOut')) notify('logoutFailed')
-    } else {
-      loggingIn = true
-      updateButtons()
-      if (!await call('signIn') && loggingIn) throw new Error('authFailed')
-    }
+    if (!await call('signIn', { url: $('blastoUrl').value })) throw new Error('authFailed')
   } catch (error) {
     loggingIn = false
+    loginFailed = errorKey(error) === 'invalidInput' ? 'invalidBlastoUrl' : errorKey(error)
     updateButtons()
-    notify(errorKey(error))
   }
 }
+async function startQr(mode) {
+  loginFailed = false
+  qrBusy = true
+  updateButtons()
+  try {
+    const challenge = mode === 'link'
+      ? await call('startQrLink')
+      : await call('startQrSignIn', { url: $('blastoUrl').value })
+    qrChallenge = challenge
+    qrMode = mode
+    if (mode === 'approve') drawQr($('qrImage'), challenge)
+    else {
+      drawQr($('linkQr'), challenge)
+      $('linkStatus').textContent = t('qrLinkWaiting')
+      if (!$('linkDialog').open) $('linkDialog').showModal()
+    }
+    startQrTick()
+  } catch (error) {
+    loginFailed = errorKey(error) === 'invalidInput' ? 'invalidBlastoUrl' : errorKey(error)
+    if (mode === 'link') notify(errorKey(error) === 'invalidInput' ? 'qrFailed' : errorKey(error))
+  } finally {
+    qrBusy = false
+    updateButtons()
+  }
+}
+$('loginForm').onsubmit = event => { event.preventDefault(); startSignIn() }
+$('passwordForm').onsubmit = event => {
+  event.preventDefault()
+  $('password').value = ''
+  startSignIn()
+}
+$('loginQr').onclick = () => startQr('approve')
+$('qrRefresh').onclick = () => startQr('approve')
+$('qrCancel').onclick = async () => {
+  await call('cancelQr')
+  clearQr()
+  updateButtons()
+}
+$('loginRetry').onclick = startSignIn
+$('loginCancel').onclick = async () => {
+  await call('cancelSignIn')
+  loggingIn = false
+  updateButtons()
+}
+$('loginBack').onclick = async () => {
+  addingAccount = false
+  loginFailed = false
+  loggingIn = false
+  clearQr()
+  try { renderState(await call('cancelAddAccount')) }
+  catch (error) { notify(errorKey(error)); updateButtons() }
+}
+$('accountButton').onclick = event => {
+  event.stopPropagation()
+  $('accountPopover').hidden = !$('accountPopover').hidden
+}
+$('addAccount').onclick = async () => {
+  closeAccountMenu()
+  addingAccount = true
+  loginFailed = false
+  clearQr()
+  $('blastoUrl').value = state.lastBlastoUrl || ''
+  await call('addAccount')
+  updateButtons()
+  $('blastoUrl').focus()
+}
+$('linkDevice').onclick = () => {
+  closeAccountMenu()
+  startQr('link')
+}
+$('linkRefresh').onclick = () => startQr('link')
+$('linkClose').onclick = async () => {
+  await call('cancelQr')
+  clearQr()
+}
+$('signOut').onclick = async () => {
+  closeAccountMenu()
+  try {
+    if (!await call('signOut')) notify('logoutFailed')
+    await refresh()
+  } catch (error) { notify(errorKey(error)) }
+}
+$('signOutAll').onclick = async () => {
+  closeAccountMenu()
+  try {
+    renderState(await call('signOutAll'))
+  } catch (error) { notify(errorKey(error)) }
+}
+document.addEventListener('click', event => {
+  if (!$('accountMenu').contains(event.target)) closeAccountMenu()
+})
 $('description').oninput = () => { $('counter').textContent = $('description').value.length + ' / 4000' }
 $('example').onclick = () => {
   $('description').value = t(type() === 'cli' ? 'exampleCli' : 'exampleDesktop')
@@ -428,7 +642,30 @@ api.subscribe(data => {
   switch (data.kind) {
     case 'auth':
       loggingIn = false
-      if (!data.ok) notify('authFailed')
+      addingAccount = false
+      loginFailed = data.ok ? false : 'authFailed'
+      if (data.ok) clearQr()
+      refresh()
+      break
+    case 'qr':
+      if (data.status === 'pending' || data.status === 'cancelled') break
+      if (data.status === 'linked') {
+        $('linkStatus').textContent = t('qrLinked')
+        qrChallenge = null
+        stopQrTick()
+        break
+      }
+      if (data.mode === 'approve') {
+        loginFailed = data.status === 'expired' ? 'qrExpired' : data.status === 'denied' ? 'qrDenied' : 'qrFailed'
+        clearQr()
+        updateButtons()
+      } else if ($('linkDialog').open) {
+        $('linkStatus').textContent = t(data.status === 'expired' ? 'qrExpired' : data.status === 'denied' ? 'qrDenied' : 'qrFailed')
+        qrChallenge = null
+        stopQrTick()
+      }
+      break
+    case 'accounts':
       refresh()
       break
     case 'github':

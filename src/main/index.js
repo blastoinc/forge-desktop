@@ -1,11 +1,14 @@
 const { app, BrowserWindow, Menu, ipcMain, dialog, shell, nativeTheme, net, safeStorage, session } = require('electron')
+const fs = require('node:fs')
 const path = require('node:path')
 const { pathToFileURL } = require('node:url')
 const { autoUpdater } = require('electron-updater')
 const paths = require('./paths')
 const { preferences, guard, trustedSender, githubDevice } = require('./security')
-const { createStore, createVault, core, clientId } = require('./store')
+const { createStore, createVault } = require('./store')
+const { createSharedAccounts, createAccountVault, sharedAccountsPath, sharedDir, accountFromSession } = require('./shared-accounts')
 const { createRequest, ssoManager } = require('./sso')
+const { qrAuth } = require('./qr-auth')
 const { githubAuthManager } = require('./github-auth')
 const { controller } = require('./controller')
 const { updates } = require('./updater')
@@ -30,22 +33,59 @@ function start() {
     if (contents && !contents.isDestroyed() && contents.getURL() === page) contents.send('quick:event', data)
   }
 
-  const shipped = () => ({ core, clientId })
+  const accounts = createSharedAccounts(sharedAccountsPath())
+  const legacyVault = createVault(local('core.bin'), safeStorage)
+  const vault = createAccountVault(accounts, () => store.get().clientId)
+  try {
+    const previous = legacyVault.read()
+    if (previous?.access && previous?.issuer) {
+      const hadActive = !!accounts.active()
+      const account = accountFromSession({
+        ...previous,
+        email: previous.email || '',
+        displayName: previous.displayName || previous.email || previous.sub
+      })
+      if (account) {
+        accounts.upsert(account, { activate: !hadActive })
+        if (!hadActive) store.setCore(previous.issuer)
+        legacyVault.save(null)
+      }
+    }
+  } catch {}
   const sso = ssoManager({
-    settings: shipped, language, theme, request: createRequest(net),
-    vault: createVault(local('core.bin'), safeStorage), open: url => shell.openExternal(url),
+    settings: store.get, language, theme, request: createRequest(net),
+    vault, open: url => shell.openExternal(url),
     done(ok) {
       window?.show()
       window?.focus()
+      restoreSession()
       emit({ kind: 'auth', ok })
     },
     ended() { client.reset() }
   })
+  const qr = qrAuth({
+    settings: store.get, sso, restoreSession, emit,
+    request: (...args) => fetch(...args)
+  })
+  let activeId = null
+  function restoreSession() {
+    accounts.load()
+    const account = accounts.active()
+    if (account) {
+      if (accounts.snapshot().activeAccountId !== account.id) accounts.setActive(account.id)
+      store.setCore(account.coreUrl)
+    }
+    const nextId = accounts.snapshot().activeAccountId
+    sso.reload()
+    if (client && nextId !== activeId) client.reset()
+    activeId = nextId
+  }
+  restoreSession()
   autoUpdater.logger = null
   const update = updates(autoUpdater, dialog, key => translator(language())(key), () => app.isPackaged)
   const github = createVault(local('github.bin'), safeStorage)
   const githubAuth = githubAuthManager({
-    settings: shipped, sso, vault: github, emit,
+    settings: store.get, sso, vault: github, emit,
     open: url => {
       const target = githubDevice(url)
       if (!target) throw new Error('githubAuthFailed')
@@ -53,7 +93,7 @@ function start() {
     }
   })
   client = controller({
-    store, sso, github, githubAuth, languages, appearance,
+    store, sso, qr, github, githubAuth, accounts, languages, appearance, restoreSession,
     downloads: app.getPath('downloads'), show: file => shell.showItemInFolder(file), emit, update
   })
   for (const name of client.channels) {
@@ -75,12 +115,25 @@ function start() {
     window.removeMenu()
     guard(window.webContents)
     window.once('ready-to-show', () => window?.show())
-    window.on('closed', () => { window = null; sso.cancel(); githubAuth.cancel(); client.reset() })
+    window.on('focus', () => {
+      if (accounts.changed()) {
+        restoreSession()
+        emit({ kind: 'accounts' })
+      }
+    })
+    window.on('closed', () => { window = null; sso.cancel(); qr.cancel(); githubAuth.cancel(); client.reset() })
     window.loadURL(page)
   }
   createWindow()
+  try {
+    fs.watch(sharedDir(accounts.file), { persistent: false }, () => {
+      if (!accounts.changed()) return
+      restoreSession()
+      emit({ kind: 'accounts' })
+    })
+  } catch {}
   app.on('activate', () => { if (!window) createWindow() })
-  app.on('before-quit', () => { sso.cancel(); githubAuth.cancel() })
+  app.on('before-quit', () => { sso.cancel(); qr.cancel(); githubAuth.cancel() })
 }
 
 // Keep the storage identity from before the Blasto Forge rename. macOS Keychain and Linux secret

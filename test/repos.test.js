@@ -3,11 +3,12 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const { controller } = require('../src/main/controller')
-const { createStore, defaults, core } = require('../src/main/store')
+const { createStore, defaults } = require('../src/main/store')
 const { listGitHubRepos, createGitHubRepo, listCoreRepos, createCoreRepo } = require('../src/main/repos')
 const { filterRepos, normalizeRepos, createInput } = require('../src/shared/repos')
 const { temp, token } = require('./fixtures')
 
+const core = 'https://core.example'
 const repos = [
   { full_name: 'blastoinc/forge-desktop', private: true },
   { full_name: 'blastoinc/core', private: true },
@@ -86,6 +87,7 @@ test('Core listing and create use the signed-in session and never echo credentia
 test('controller lists from GitHub or Core and falls back to manual typing', async t => {
   const dir = temp(t)
   const store = createStore(path.join(dir, 'settings.json'))
+  store.setCore(core)
   const access = 'core-session'
   let saved = { repo: defaults.repo, token }
   const urls = []
@@ -137,6 +139,7 @@ test('settings keep a typed repository field and an inline create form', () => {
   assert.match(html, /id="createRepo"/)
   assert.match(html, /id="githubAuth"/)
   assert.doesNotMatch(html, /id="(sign|token|model|core|client|remove)"/)
+  assert.match(html, /id="blastoUrl"/)
   assert.match(html, /id="newRepoPrivate"[^>]*checked/)
   assert.match(html, /role="combobox"/)
   assert.match(ui, /listRepos/)

@@ -20,7 +20,11 @@ test('only the configured HTTPS authorize endpoint can open externally', () => {
   const core = 'https://core.example'
   const url = core + '/authorize?response_type=code'
   assert.equal(coreOrigin(core + '/'), core)
+  assert.equal(coreOrigin('http://localhost:8080'), 'http://localhost:8080')
+  assert.equal(coreOrigin('http://127.0.0.1'), 'http://127.0.0.1')
   assert.equal(external(url, core), url)
+  assert.equal(external('http://localhost:8080/authorize?response_type=code', 'http://localhost:8080'),
+    'http://localhost:8080/authorize?response_type=code')
   for (const bad of ['http://core.example', 'https://@core.example', 'https://user@core.example',
     core + '/path', core + '?a', core + '#', core + '\\', 'file:///etc', 'javascript:void(0)', null]) {
     assert.equal(coreOrigin(bad), null)
@@ -70,8 +74,16 @@ test('persistence only keeps validated public settings and secrets require OS-ba
   assert.deepEqual(createStore(file).get(), { ...defaults, language: 'es' })
   assert.ok(!fs.readFileSync(file, 'utf8').includes(key))
   assert.deepEqual(settings({ ...defaults, core: 'https://evil.example', clientId: 'other' }), defaults)
-  assert.equal(Object.hasOwn(JSON.parse(fs.readFileSync(file, 'utf8')), 'core'), false)
-  assert.equal(Object.hasOwn(JSON.parse(fs.readFileSync(file, 'utf8')), 'clientId'), false)
+  assert.equal(settings({ ...defaults, lastBlastoUrl: 'core.example' }).lastBlastoUrl, 'https://core.example')
+  assert.equal(settings({ ...defaults, lastBlastoUrl: 'http://localhost:7474' }).core, 'http://localhost:7474')
+  assert.equal(settings({ ...defaults, lastBlastoUrl: 'http://core.example' }).lastBlastoUrl, '')
+  const { repo, theme, language, lastBlastoUrl } = { ...defaults, theme: 'dark', lastBlastoUrl: 'https://core.example' }
+  const kept = { repo, language, theme, lastBlastoUrl }
+  for (const old of [{ core: 'https://old.example', clientId: 'other' }, { core: '' }, { clientId: 'other' }]) {
+    fs.writeFileSync(file, JSON.stringify({ ...kept, ...old }))
+    assert.equal(createStore(file).get().core, 'https://core.example')
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), kept)
+  }
   for (const patch of [{ repo: 'x/../a' }, { theme: 'custom' }]) {
     assert.throws(() => settings({ ...defaults, ...patch }))
   }
@@ -117,8 +129,8 @@ test('main keeps a repository-bound GitHub credential scoped, filters errors and
   })
   const result = await client.invoke('save', { repo: defaults.repo })
   assert.equal(result.value.hasToken, true)
-  assert.equal(Object.hasOwn(result.value, 'core'), false)
-  assert.equal(Object.hasOwn(result.value, 'clientId'), false)
+  assert.equal(result.value.core, defaults.core)
+  assert.equal(result.value.clientId, defaults.clientId)
   assert.ok(!JSON.stringify(result).includes(token))
   assert.equal((await client.invoke('save', { ...defaults, token, remove: false })).error, 'invalidInput')
   assert.equal((await client.invoke('models')).error, 'modelsFailed')
@@ -133,27 +145,11 @@ test('main keeps a repository-bound GitHub credential scoped, filters errors and
   assert.equal(saved, null)
 })
 
-test('startup strips leftover Core URL and client ID from settings.json', t => {
-  const file = path.join(temp(t), 'settings.json')
-  const leftover = {
-    core: 'https://evil.example', clientId: 'other',
-    repo: defaults.repo, language: 'es', theme: 'dark'
-  }
-  fs.writeFileSync(file, JSON.stringify(leftover))
-  const store = createStore(file)
-  assert.deepEqual(store.get(), { repo: defaults.repo, language: 'es', theme: 'dark' })
-  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), store.get())
-  const cleaned = fs.readFileSync(file, 'utf8')
-  assert.deepEqual(createStore(file).get(), store.get())
-  assert.equal(fs.readFileSync(file, 'utf8'), cleaned)
-  store.save({ language: 'en' })
-  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { repo: defaults.repo, language: 'en', theme: 'dark' })
-})
-
 test('a saved former default repository loads as the renamed one and other repositories stay unchanged', t => {
   const file = path.join(temp(t), 'settings.json')
+  const { core, clientId, ...saved } = defaults
   const load = repo => {
-    fs.writeFileSync(file, JSON.stringify({ ...defaults, language: 'es', repo }))
+    fs.writeFileSync(file, JSON.stringify({ ...saved, language: 'es', repo }))
     return createStore(file)
   }
   for (const repo of ['blastoinc/app-quick-desktop', 'BlastoInc/App-Quick-Desktop']) {
