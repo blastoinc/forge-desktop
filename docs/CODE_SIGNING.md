@@ -38,7 +38,7 @@ Configure the following repository settings.
 | Variable | `APPLE_API_ISSUER_ID` | API issuer ID |
 | Variable | `APPLE_TEAM_ID` | Apple Developer Team ID |
 
-The workflow maps the certificate and password to `CSC_LINK` and `CSC_KEY_PASSWORD` for electron-builder. Generated binaries use a temporary keychain, hardened runtime, a timestamp and a Blasto Inc. Developer ID check that includes `APPLE_TEAM_ID`. The signing script submits a ZIP with `notarytool` and the API key, then requires acceptance. Forge Desktop packages use electron-builder notarization, hardened runtime and `dmg.sign: true`, then notarize and staple each `.app` and `.dmg`. Verification requires `codesign --verify --deep --strict` on the app, `codesign --verify` on the DMG, `stapler validate` and `spctl --assess`.
+The workflow maps the certificate and password to `CSC_LINK` and `CSC_KEY_PASSWORD` for electron-builder. Generated binaries use a temporary keychain, hardened runtime, a timestamp and a Developer ID Application check for Chris Muench that includes `APPLE_TEAM_ID`. The signing script submits a ZIP with `notarytool` and the API key, then requires acceptance. Forge Desktop packages use electron-builder notarization, hardened runtime and `dmg.sign: true`, then notarize and staple each `.app` and `.dmg`. Verification requires `codesign --verify --deep --strict` on the app, `codesign --verify` on the DMG, `stapler validate` and `spctl --assess`.
 
 ## Linux x64
 

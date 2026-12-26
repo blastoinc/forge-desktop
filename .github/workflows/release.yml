@@ -92,7 +92,7 @@ jobs:
           for app in dist/mac*/*.app; do
             codesign --verify --deep --strict --verbose=2 "$app"
             details=$(codesign --display --verbose=4 "$app" 2>&1)
-            grep -Fq 'Authority=Developer ID Application: Blasto Inc' <<< "$details"
+            grep -Fq 'Authority=Developer ID Application: Chris Muench' <<< "$details"
             grep -Fq "TeamIdentifier=$APPLE_TEAM_ID" <<< "$details"
             grep -Eq 'flags=.*runtime' <<< "$details"
             xcrun stapler validate "$app"
@@ -101,7 +101,7 @@ jobs:
           for image in dist/*.dmg; do
             codesign --verify --strict --verbose=2 "$image"
             details=$(codesign --display --verbose=4 "$image" 2>&1)
-            grep -Fq 'Authority=Developer ID Application: Blasto Inc' <<< "$details"
+            grep -Fq 'Authority=Developer ID Application: Chris Muench' <<< "$details"
             grep -Fq "TeamIdentifier=$APPLE_TEAM_ID" <<< "$details"
             xcrun notarytool submit "$image" --key "$key" --key-id "$APPLE_API_KEY_ID" \
               --issuer "$APPLE_API_ISSUER_ID" --wait
