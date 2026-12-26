@@ -2,7 +2,7 @@ function normalizeBlastoUrl(value) {
   if (typeof value !== 'string') return null
   let raw = value.trim()
   if (!raw || raw.length > 2048 || /[\s\\]/.test(raw)) return null
-  if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw)) raw = 'https://' + raw
+  if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(raw)) raw = 'https://' + raw
   try {
     const url = new URL(raw)
     if (url.username || url.password || url.search || url.hash) return null

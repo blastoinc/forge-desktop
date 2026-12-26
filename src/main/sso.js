@@ -83,7 +83,9 @@ async function exchange(request, grant, fields) {
     issuer, clientId, tokenUrl, logoutUrl, sub,
     access: data.access_token, idToken: data.id_token ?? grant.idToken,
     refresh: text(data.refresh_token) ? data.refresh_token : grant.refresh ?? null,
-    expires: Date.now() + (data.expires_in > 0 ? data.expires_in : 300) * 1000
+    expires: Date.now() + (data.expires_in > 0 ? data.expires_in : 300) * 1000,
+    email: grant.email || '', displayName: grant.displayName || '', avatarUrl: grant.avatarUrl || '',
+    sessionCookie: grant.sessionCookie || null
   }
 }
 
@@ -224,7 +226,10 @@ function ssoManager({ settings, language, theme, request, open, vault, done, end
     })
     return true
   }
-  return { signIn, signOut, token, forget, cancel, reload, adopt, signedIn: () => !!active(), session: () => session }
+  return {
+    signIn, signOut, token, forget, cancel, reload, adopt, endSession: logout,
+    signedIn: () => !!active(), session: () => session
+  }
 }
 
 module.exports = { createRequest, discoverCore, pkce, idClaims, ssoManager }

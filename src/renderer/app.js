@@ -482,10 +482,13 @@ $('loginCancel').onclick = async () => {
   loggingIn = false
   updateButtons()
 }
-$('loginBack').onclick = () => {
+$('loginBack').onclick = async () => {
   addingAccount = false
   loginFailed = false
-  updateButtons()
+  loggingIn = false
+  clearQr()
+  try { renderState(await call('cancelAddAccount')) }
+  catch (error) { notify(errorKey(error)); updateButtons() }
 }
 $('accountButton').onclick = event => {
   event.stopPropagation()

@@ -32,6 +32,9 @@ test('Blasto URLs normalize bare hosts to HTTPS and allow local HTTP', () => {
   assert.equal(normalizeBlastoUrl('https://core.example/'), 'https://core.example')
   assert.equal(normalizeBlastoUrl('http://localhost:8080'), 'http://localhost:8080')
   assert.equal(normalizeBlastoUrl('http://127.0.0.1'), 'http://127.0.0.1')
+  assert.equal(normalizeBlastoUrl('core.example:8443'), 'https://core.example:8443')
+  assert.equal(normalizeBlastoUrl('localhost:8080'), 'https://localhost:8080')
+  assert.equal(normalizeBlastoUrl('127.0.0.1:8080'), 'https://127.0.0.1:8080')
   for (const bad of ['', 'http://core.example', 'https://core.example/path', 'javascript:alert(1)', 'https://user@core.example']) {
     assert.equal(normalizeBlastoUrl(bad), null)
   }
@@ -94,4 +97,24 @@ test('account switching updates activeAccountId and sign-out can keep the other 
   store.clear()
   assert.equal(store.snapshot().accounts.length, 0)
   assert.equal(store.snapshot().activeAccountId, null)
+})
+
+test('shared account writers merge against the latest disk state', t => {
+  const file = path.join(temp(t), 'shared-accounts.json')
+  const first = createSharedAccounts(file)
+  const second = createSharedAccounts(file)
+  const make = email => ({
+    id: 'https://core.example|' + email,
+    baseUrl: 'https://core.example', coreUrl: 'https://core.example',
+    email, displayName: email, avatarUrl: '', sub: email, clientId: 'quick-desktop',
+    tokens: { accessToken: email + '-token', sessionCookie: email + '-cookie', expiresAt: Date.now() + 60000 }
+  })
+  first.upsert(make('one@example.com'))
+  second.upsert(make('two@example.com'))
+  const merged = createSharedAccounts(file)
+  assert.deepEqual(merged.snapshot().accounts.map(account => account.email).sort(), ['one@example.com', 'two@example.com'])
+  const vault = createAccountVault(merged, 'quick-desktop')
+  const session = vault.read()
+  vault.save({ ...session, access: 'rotated-token', expires: Date.now() + 120000 })
+  assert.equal(createSharedAccounts(file).active().tokens.sessionCookie, merged.active().email + '-cookie')
 })

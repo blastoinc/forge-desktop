@@ -46,6 +46,30 @@ function atomicWrite(file, bytes, mode = 0o600) {
   try { fs.chmodSync(file, mode) } catch {}
 }
 
+function pause(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+}
+
+function withLock(file, action) {
+  const lock = file + '.lock'
+  ensureDir(sharedDir(file))
+  const started = Date.now()
+  for (;;) {
+    try {
+      fs.writeFileSync(lock, String(process.pid), { flag: 'wx', mode: 0o600 })
+      break
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error
+      if (Date.now() - started > 4000) {
+        try { fs.rmSync(lock, { force: true }) } catch {}
+      }
+      pause(25)
+    }
+  }
+  try { return action() }
+  finally { try { fs.rmSync(lock, { force: true }) } catch {} }
+}
+
 function loadKey(file) {
   const dir = sharedDir(file)
   ensureDir(dir)
@@ -329,44 +353,57 @@ function createSharedAccounts(file = sharedAccountsPath()) {
     return current || mostRecent(cache.accounts)
   }
 
+  function mutate(action) {
+    return withLock(file, () => {
+      readDisk()
+      return action()
+    })
+  }
+
   function upsert(account, { activate = true } = {}) {
-    const now = new Date().toISOString()
-    const nextAccount = {
-      ...account,
-      addedAt: account.addedAt || now,
-      lastUsedAt: now,
-      tokens: { ...account.tokens }
-    }
-    const accounts = cache.accounts.filter(item => item.id !== nextAccount.id)
-    const previous = cache.accounts.find(item => item.id === nextAccount.id)
-    if (previous) nextAccount.addedAt = previous.addedAt
-    accounts.push(nextAccount)
-    return writeDisk({
-      schemaVersion: SCHEMA_VERSION,
-      activeAccountId: activate ? nextAccount.id : cache.activeAccountId,
-      accounts
+    return mutate(() => {
+      const now = new Date().toISOString()
+      const nextAccount = {
+        ...account,
+        addedAt: account.addedAt || now,
+        lastUsedAt: now,
+        tokens: { ...account.tokens }
+      }
+      const accounts = cache.accounts.filter(item => item.id !== nextAccount.id)
+      const previous = cache.accounts.find(item => item.id === nextAccount.id)
+      if (previous) nextAccount.addedAt = previous.addedAt
+      accounts.push(nextAccount)
+      return writeDisk({
+        schemaVersion: SCHEMA_VERSION,
+        activeAccountId: activate ? nextAccount.id : (cache.activeAccountId || nextAccount.id),
+        accounts
+      })
     })
   }
 
   function setActive(id) {
-    const account = cache.accounts.find(item => item.id === id)
-    if (!account) return snapshot()
-    account.lastUsedAt = new Date().toISOString()
-    return writeDisk({
-      schemaVersion: SCHEMA_VERSION,
-      activeAccountId: id,
-      accounts: cache.accounts
+    return mutate(() => {
+      const account = cache.accounts.find(item => item.id === id)
+      if (!account) return snapshot()
+      account.lastUsedAt = new Date().toISOString()
+      return writeDisk({
+        schemaVersion: SCHEMA_VERSION,
+        activeAccountId: id,
+        accounts: cache.accounts
+      })
     })
   }
 
   function remove(id) {
-    const accounts = cache.accounts.filter(item => item.id !== id)
-    const nextActive = cache.activeAccountId === id ? (mostRecent(accounts)?.id || null) : cache.activeAccountId
-    return writeDisk({ schemaVersion: SCHEMA_VERSION, activeAccountId: nextActive, accounts })
+    return mutate(() => {
+      const accounts = cache.accounts.filter(item => item.id !== id)
+      const nextActive = cache.activeAccountId === id ? (mostRecent(accounts)?.id || null) : cache.activeAccountId
+      return writeDisk({ schemaVersion: SCHEMA_VERSION, activeAccountId: nextActive, accounts })
+    })
   }
 
   function clear() {
-    return writeDisk(emptyStore())
+    return mutate(() => writeDisk(emptyStore()))
   }
 
   function changed() {

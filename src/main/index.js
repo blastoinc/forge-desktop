@@ -6,7 +6,7 @@ const { autoUpdater } = require('electron-updater')
 const paths = require('./paths')
 const { preferences, guard, trustedSender, githubDevice } = require('./security')
 const { createStore, createVault } = require('./store')
-const { createSharedAccounts, createAccountVault, sharedAccountsPath, sharedDir } = require('./shared-accounts')
+const { createSharedAccounts, createAccountVault, sharedAccountsPath, sharedDir, accountFromSession } = require('./shared-accounts')
 const { createRequest, ssoManager } = require('./sso')
 const { qrAuth } = require('./qr-auth')
 const { githubAuthManager } = require('./github-auth')
@@ -38,11 +38,19 @@ function start() {
   const vault = createAccountVault(accounts, () => store.get().clientId)
   try {
     const previous = legacyVault.read()
-    if (previous?.access && previous?.issuer && !accounts.active()) {
-      store.setCore(previous.issuer)
-      vault.save(previous)
+    if (previous?.access && previous?.issuer) {
+      const hadActive = !!accounts.active()
+      const account = accountFromSession({
+        ...previous,
+        email: previous.email || '',
+        displayName: previous.displayName || previous.email || previous.sub
+      })
+      if (account) {
+        accounts.upsert(account, { activate: !hadActive })
+        if (!hadActive) store.setCore(previous.issuer)
+        legacyVault.save(null)
+      }
     }
-    if (previous) legacyVault.save(null)
   } catch {}
   const sso = ssoManager({
     settings: store.get, language, theme, request: createRequest(net),

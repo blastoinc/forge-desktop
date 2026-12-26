@@ -3,6 +3,7 @@ const { builder } = require('./builder')
 const { download } = require('./downloads')
 const { currentRepo, settings } = require('./store')
 const { normalizeBlastoUrl } = require('../shared/blasto-url')
+const { sessionFromAccount } = require('./shared-accounts')
 const { listGitHubRepos, createGitHubRepo, listCoreRepos, createCoreRepo } = require('./repos')
 const { catalogs, negotiate } = require('../shared/i18n')
 const { TARGETS } = require('../shared/project')
@@ -209,15 +210,30 @@ function controller({
     qr?.cancel()
     return snapshot()
   }
+  function cancelAddAccount() {
+    sso.cancel()
+    qr?.cancel()
+    restoreSession()
+    return snapshot()
+  }
   async function signOut() {
     qr?.cancel()
-    try { return await sso.signOut() }
-    finally { restoreSession() }
+    const confirmed = await sso.signOut()
+    restoreSession()
+    return confirmed
   }
   async function signOutAll() {
     qr?.cancel()
-    const current = sso.signedIn()
-    if (current) await sso.signOut()
+    const saved = accounts?.snapshot().accounts || []
+    for (const account of saved) {
+      const session = sessionFromAccount(account, store.get().clientId)
+      if (!session) continue
+      try { await sso.endSession?.(session) } catch {}
+    }
+    try { if (sso.signedIn()) await sso.signOut() }
+    catch (error) {
+      if (error.message !== 'logoutStorageFailed') throw error
+    }
     accounts?.clear()
     restoreSession()
     return snapshot()
@@ -225,6 +241,7 @@ function controller({
   const actions = {
     state: snapshot, save, preferences, models, listRepos, createRepo,
     signIn, cancelSignIn: () => { sso.cancel(); qr?.cancel() }, signOut, signOutAll, switchAccount, addAccount,
+    cancelAddAccount,
     startQrSignIn, startQrLink, cancelQr,
     signInGitHub, cancelGitHubSignIn, signOutGitHub,
     generate: input => generate(input, false), refine: input => generate(input, true),
