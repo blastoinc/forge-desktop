@@ -1,5 +1,5 @@
 name: Build generated app
-run-name: Forge ${{ inputs.request_id || github.run_id }}
+run-name: Quick ${{ inputs.request_id || github.run_id }}
 on:
   workflow_dispatch:
     inputs:

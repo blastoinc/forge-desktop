@@ -70,6 +70,9 @@ function start() {
   app.on('before-quit', sso.cancel)
 }
 
+// Keep the settings and sign-in folder from before the Blasto Forge rename.
+app.setPath('userData', path.join(app.getPath('appData'), 'Blasto Quick Desktop'))
+
 if (!app.requestSingleInstanceLock()) app.quit()
 else {
   app.on('second-instance', () => {

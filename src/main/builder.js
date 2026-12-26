@@ -59,7 +59,7 @@ function builder({ repo, token, request = fetch, pause = wait, signal }) {
     // Older APIs return 204. Never guess based on the most recent run or the project name.
     for (let attempt = 0; attempt < 30; attempt++) {
       const { workflow_runs } = await call(workflow + '/runs?event=workflow_dispatch&branch=main&per_page=100')
-      const run = workflow_runs.find(r => r.display_title === 'Forge ' + requestId)
+      const run = workflow_runs.find(r => r.display_title === 'Quick ' + requestId)
       if (validId(run?.id)) return run.id
       await pause(2000, undefined, { signal })
     }

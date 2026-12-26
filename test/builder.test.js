@@ -59,7 +59,7 @@ test('204 dispatch matches the unique run title, never the latest unrelated run'
       return new Response(null, { status: 204 })
     }
     if (url.includes('runs?event=')) return Response.json({ workflow_runs: [
-      { id: 20, display_title: 'Forge another' }, { id: 10, display_title: 'Forge ' + id }
+      { id: 20, display_title: 'Quick another' }, { id: 10, display_title: 'Quick ' + id }
     ] })
     assert.ok(url.startsWith(base + '/runs/10'))
     if (url.includes('/jobs')) return Response.json({ jobs: [] })
