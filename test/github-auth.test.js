@@ -8,7 +8,6 @@ const settings = () => ({ ...defaults, core })
 const access = 'core-session'
 const token = 'gho_exampletokenvalue'
 const clientId = 'Iv1.exampleclient'
-const authorize = 'https://github.com/login/oauth/authorize?client_id=' + clientId + '&scope=repo'
 const device = {
   device_code: 'device-code-value', user_code: 'ABCD-EFGH',
   verification_uri: 'https://github.com/login/device',
@@ -20,15 +19,11 @@ function headers(map = {}) {
   return { get: name => map[name] || map[name.toLowerCase()] || null }
 }
 
-test('GitHub authorize URLs yield a client id and other URLs do not', () => {
-  assert.equal(clientIdFrom(authorize), clientId)
-  for (const bad of [
-    'https://github.com/login/oauth/authorize',
-    'http://github.com/login/oauth/authorize?client_id=' + clientId,
-    'https://evil.example/login/oauth/authorize?client_id=' + clientId,
-    'https://github.com/login/device?client_id=' + clientId,
-    'not a url'
-  ]) assert.equal(clientIdFrom(bad), null)
+test('Only a plain client id from Core is used', () => {
+  assert.equal(clientIdFrom({ client_id: clientId }), clientId)
+  for (const bad of [null, {}, { client_id: '' }, { client_id: 7 }, { client_id: 'a b' }, { client_id: 'x'.repeat(101) }, { client_id: 'a&scope=admin' }]) {
+    assert.equal(clientIdFrom(bad), null)
+  }
 })
 
 test('GitHub sign-in uses Core, opens only the device page and stores the token', async () => {
@@ -46,11 +41,12 @@ test('GitHub sign-in uses Core, opens only the device page and stores the token'
     pause: async () => {},
     request: async (url, init) => {
       calls.push([url, init.method || 'GET', init.headers?.Authorization || null])
-      if (url === core + '/api/connectors/oauth/github/start') {
-        assert.equal(init.method, 'POST')
+      if (url === core + '/api/github/app') {
+        assert.equal(init.method || 'GET', 'GET')
+        assert.equal(init.body, undefined)
         assert.equal(init.headers.Authorization, 'Bearer ' + access)
         assert.ok(init.signal)
-        return { ok: true, status: 200, headers: headers(), json: async () => ({ authorize_url: authorize, state: 's' }) }
+        return { ok: true, status: 200, headers: headers(), json: async () => ({ client_id: clientId }) }
       }
       if (url === 'https://github.com/login/device/code') {
         assert.match(init.body, /client_id=Iv1.exampleclient/)
@@ -74,40 +70,26 @@ test('GitHub sign-in uses Core, opens only the device page and stores the token'
   assert.equal(auth.pending(), false)
   assert.deepEqual(events, [{ kind: 'github' }, { kind: 'github', ok: true }])
   assert.ok(!JSON.stringify(events).includes(token))
-  assert.ok(calls.some(call => call[0].endsWith('/api/connectors/oauth/github/start')))
+  assert.ok(calls.some(call => call[0].endsWith('/api/github/app')))
 })
 
-test('broker GitHub start follows only the pinned OAuth hop', async () => {
-  const broker = 'https://oauth.blasto.dev/start/github?state=s'
-  const opened = []
-  let saved = null
-  const auth = githubAuthManager({
-    settings,
-    sso: { signedIn: () => true, token: async () => access },
-    vault: { save: value => { saved = value } },
-    open: async url => { opened.push(url) },
-    pause: async () => {},
-    request: async (url, init) => {
-      if (url === core + '/api/connectors/oauth/github/start') {
-        return { ok: true, status: 200, headers: headers(), json: async () => ({ authorize_url: broker }) }
+test('GitHub sign-in stops when Core refuses or has no GitHub app', async () => {
+  for (const reply of [{ ok: false, status: 400 }, { ok: false, status: 403 }, { ok: true, status: 200 }]) {
+    const opened = []
+    const auth = githubAuthManager({
+      settings,
+      sso: { signedIn: () => true, token: async () => access },
+      vault: { save() { assert.fail('No token expected') } },
+      open: async url => { opened.push(url) },
+      request: async url => {
+        assert.equal(url, core + '/api/github/app')
+        return { ...reply, headers: headers(), json: async () => ({ client_id: reply.ok ? null : clientId }) }
       }
-      if (url === broker) {
-        assert.equal(init.redirect, 'manual')
-        return { ok: false, status: 302, headers: headers({ Location: authorize }), json: async () => { throw new Error('no body') } }
-      }
-      if (url === 'https://github.com/login/device/code') {
-        return { ok: true, status: 200, headers: headers(), json: async () => device }
-      }
-      if (url === 'https://github.com/login/oauth/access_token') {
-        return { ok: true, status: 200, headers: headers(), json: async () => ({ access_token: token }) }
-      }
-      assert.fail(url)
-    }
-  })
-  assert.equal(await auth.signIn(), true)
-  for (let i = 0; i < 20 && !saved; i++) await new Promise(resolve => setImmediate(resolve))
-  assert.deepEqual(saved, { token })
-  assert.deepEqual(opened, [device.verification_uri_complete])
+    })
+    await assert.rejects(auth.signIn(), /githubAuthFailed/)
+    assert.deepEqual(opened, [])
+    assert.equal(auth.pending(), false)
+  }
 })
 
 test('GitHub sign-in refuses a missing Core session, a bad device page and cancel', async () => {
@@ -124,8 +106,8 @@ test('GitHub sign-in refuses a missing Core session, a bad device page and cance
     vault: { save() { assert.fail('No token expected') } },
     open: async url => { opened.push(url) },
     request: async url => {
-      if (url.endsWith('/start')) {
-        return { ok: true, status: 200, headers: headers(), json: async () => ({ authorize_url: authorize }) }
+      if (url.endsWith('/github/app')) {
+        return { ok: true, status: 200, headers: headers(), json: async () => ({ client_id: clientId }) }
       }
       return {
         ok: true, status: 200, headers: headers(),
@@ -144,8 +126,8 @@ test('GitHub sign-in refuses a missing Core session, a bad device page and cance
     open: async () => {},
     pause: async () => {},
     request: async url => {
-      if (url.endsWith('/start')) {
-        return { ok: true, status: 200, headers: headers(), json: async () => ({ authorize_url: authorize }) }
+      if (url.endsWith('/github/app')) {
+        return { ok: true, status: 200, headers: headers(), json: async () => ({ client_id: clientId }) }
       }
       if (url.endsWith('/device/code')) {
         return { ok: true, status: 200, headers: headers(), json: async () => device }

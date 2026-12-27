@@ -32,7 +32,7 @@
       "Use a local renderer and isolated preload. Keep requests, polling, workflow dispatch and verified downloads in main.",
       "Dispatch build-generated-app.yml on main via POST /repos/{owner}/{repo}/actions/workflows/build-generated-app.yml/dispatches. Poll workflow runs and jobs, list run artifacts and read artifact ZIPs through the GitHub REST API.",
       "List repositories with GET /user/repos or GET /api/github/repos. Create a repository with POST /user/repos, POST /orgs/{org}/repos or POST /api/github/repos. Keep owner/name typing available when neither a GitHub sign-in nor a Core session is present.",
-      "Start GitHub sign-in with POST /api/connectors/oauth/github/start, then complete GitHub device flow and open only https://github.com/login/device."
+      "Start GitHub sign-in by reading the GitHub app's public ID with GET /api/github/app, which any signed-in Core user may do, then complete GitHub device flow and open only https://github.com/login/device."
     ],
     "storage": {
       "durable_backends": ["Local settings JSON in the Blasto Quick Desktop userData folder", "Shared AES-256-GCM account store in the OS Blasto directory", "OS-encrypted GitHub vault keyed to the Blasto Quick Desktop storage identity"],
@@ -104,11 +104,11 @@
     },
     {
       "service": "core",
-      "interface": "core.connectors.v1",
+      "interface": "core.github-app.v1",
       "api_version": "v1",
       "required_capabilities": [],
       "required_endpoints": [
-        { "method": "POST", "path": "/api/connectors/oauth/github/start" }
+        { "method": "GET", "path": "/api/github/app" }
       ],
       "fallback_behavior": "Keep an existing saved GitHub sign-in. If GitHub sign-in cannot start, show a short error and leave repository typing available."
     }
