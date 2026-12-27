@@ -5,7 +5,7 @@ const { validToken } = require('../shared/repos')
 const DEVICE = 'https://github.com/login/device'
 const DEVICE_CODE = 'https://github.com/login/device/code'
 const TOKEN_URL = 'https://github.com/login/oauth/access_token'
-const START = '/api/connectors/oauth/github/start'
+const APP = '/api/github/app'
 const flowTimeout = 600000
 const requestTimeout = 30000
 
@@ -18,40 +18,20 @@ function userCancelled(signal) {
   return !!signal?.aborted
 }
 
-function clientIdFrom(value) {
-  try {
-    const url = new URL(value)
-    if (url.protocol !== 'https:' || url.hostname !== 'github.com' || url.pathname !== '/login/oauth/authorize') return null
-    const id = url.searchParams.get('client_id')
-    return id && /^[\w.-]{1,100}$/.test(id) ? id : null
-  } catch { return null }
-}
-
-function brokerStart(value) {
-  try {
-    const url = new URL(value)
-    return url.protocol === 'https:' && url.hostname === 'oauth.blasto.dev' && url.pathname === '/start/github' &&
-      !url.username && !url.password && !url.hash
-  } catch { return false }
-}
-
-function startPayload(data) {
-  if (!data || typeof data !== 'object') return null
-  if (typeof data.authorize_url === 'string') return data
-  if (data.data && typeof data.data.authorize_url === 'string') return data.data
-  return null
+function clientIdFrom(data) {
+  const id = data?.client_id
+  return typeof id === 'string' && /^[\w.-]{1,100}$/.test(id) ? id : null
 }
 
 async function readJson(request, url, options = {}) {
   const response = await request(url, {
-    cache: 'no-store', credentials: 'omit', redirect: options.redirect || 'error',
+    cache: 'no-store', credentials: 'omit', redirect: 'error',
     signal: withTimeout(options.signal, options.timeout),
     method: options.method, headers: options.headers, body: options.body
   })
-  const location = response.headers?.get?.('location') || response.headers?.get?.('Location') || null
   let data = null
   try { data = await response.json() } catch {}
-  return { ok: response.ok, status: response.status, data, location }
+  return { ok: response.ok, status: response.status, data }
 }
 
 async function form(request, url, fields, signal, timeout) {
@@ -75,20 +55,10 @@ function githubAuthManager({ settings, sso, vault, open, emit = () => {}, reques
     if (!coreOrigin(origin) || origin !== settings().core) throw new Error('githubAuthFailed')
     const access = await sso.token()
     if (!access || !sso.signedIn()) throw new Error('needAuth')
-    const started = await readJson(request, origin + START, {
-      method: 'POST', signal, timeout,
-      headers: { Accept: 'application/json', Authorization: 'Bearer ' + access, 'Content-Type': 'application/json' },
-      body: '{}'
+    const app = await readJson(request, origin + APP, {
+      signal, timeout, headers: { Accept: 'application/json', Authorization: 'Bearer ' + access }
     })
-    const payload = startPayload(started.data)
-    if (!started.ok || !payload) throw new Error('githubAuthFailed')
-    let authorize = payload.authorize_url
-    let id = clientIdFrom(authorize)
-    if (!id && brokerStart(authorize)) {
-      const hop = await readJson(request, authorize, { redirect: 'manual', signal, timeout, headers: { Accept: 'application/json' } })
-      authorize = hop.location
-      id = clientIdFrom(authorize)
-    }
+    const id = app.ok ? clientIdFrom(app.data) : null
     if (!id) throw new Error('githubAuthFailed')
     return id
   }
