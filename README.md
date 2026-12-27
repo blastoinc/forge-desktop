@@ -56,4 +56,4 @@ npm run lint:workflows
 
 The Linux signing test uses GnuPG and an ephemeral test key. `npm run icons` regenerates the vector and PNG icons. `npm run build` packages the current platform without publishing. The manual Forge Desktop packaging workflow verifies the compiled directory and each customer ASAR with `node scripts/verify-compiled.js --dir dist-app --asar dist`. The app checks for updates from Settings and asks before installing.
 
-See [signing setup](docs/CODE_SIGNING.md), [BlastoSpec enforcement](docs/blastospec-enforcement.md) and the [service contract](spec/service.blastospec).
+See [signing setup](docs/CODE_SIGNING.md), [how versions are published](docs/DESKTOP_RELEASE.md), [BlastoSpec enforcement](docs/blastospec-enforcement.md) and the [service contract](spec/service.blastospec).

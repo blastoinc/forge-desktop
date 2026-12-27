@@ -42,7 +42,5 @@ linux:
     - target: deb
       arch: [x64]
 publish:
-  provider: github
-  owner: blastoinc
-  repo: forge-desktop
-  releaseType: draft
+  provider: generic
+  url: https://downloads.blasto.dev/forge-desktop
