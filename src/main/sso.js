@@ -92,7 +92,7 @@ async function exchange(request, grant, fields) {
 }
 
 function ssoManager({ settings, language, theme, request, open, vault, done, ended = () => {}, patience = 4000 }) {
-  let flow, refreshing
+  let flow
   let session = vault.read()
   const active = () => session && session.issuer === settings().core
   function usable(value) {
@@ -103,6 +103,11 @@ function ssoManager({ settings, language, theme, request, open, vault, done, end
       (!value.logoutUrl || value.logoutUrl === value.issuer + '/logout')
   }
   if (!usable(session)) session = null
+
+  // Core accepts each refresh token once, so its renewal is shared even when the person leaves the account and returns.
+  const renewals = new Map()
+  const grantOf = value => value.refresh || value
+  const isOpen = value => !!session && grantOf(session) === grantOf(value)
 
   function save(next, renewed = false) {
     const last = next ? null : session
@@ -173,7 +178,7 @@ function ssoManager({ settings, language, theme, request, open, vault, done, end
     if (!tokens) return null
     session = { ...active, ...tokens }
     // A renewal that is already running continues with these tokens, so callers must keep sharing it.
-    if (refreshing?.session === active) refreshing.session = session
+    if (renewals.has(grantOf(active))) renewals.set(grantOf(session), renewals.get(grantOf(active)))
     return session
   }
 
@@ -182,7 +187,7 @@ function ssoManager({ settings, language, theme, request, open, vault, done, end
    * tokens, so wait for them before treating the session as ended.
    */
   async function awaitNewer(active) {
-    for (let left = patience; session === active; left -= 200) {
+    for (let left = patience; isOpen(active); left -= 200) {
       const renewed = takeNewer(active)
       if (renewed) return renewed
       if (left <= 0 || vault.newer?.(active) === null) return null
@@ -197,14 +202,18 @@ function ssoManager({ settings, language, theme, request, open, vault, done, end
     previous = taken || previous
     try {
       const next = await exchange(request, previous, { grant_type: 'refresh_token', refresh_token: previous.refresh })
-      if (session !== previous || !active()) return null
+      if (!isOpen(previous) || !active()) {
+        // Core has already replaced the old tokens, so the account that was open keeps the new ones.
+        vault.keep?.(next, previous.refresh)
+        return null
+      }
       save(next, true)
       return next.access
     } catch (error) {
-      if (session !== previous || !active()) return null
+      if (!isOpen(previous) || !active()) return null
       const renewed = error.refused && await awaitNewer(previous)
       if (renewed) return Date.now() < renewed.expires ? renewed.access : refresh(renewed)
-      if (session !== previous || !active()) return null
+      if (!isOpen(previous) || !active()) return null
       if (error.refused) save(null)
       return !error.refused && Date.now() < previous.expires ? previous.access : null
     }
@@ -218,13 +227,15 @@ function ssoManager({ settings, language, theme, request, open, vault, done, end
       return null
     }
     // Core refresh tokens are single use. Share one renewal across concurrent requests.
-    if (refreshing?.session !== session) {
-      const renewal = refreshing = { session }
+    const key = grantOf(session)
+    if (!renewals.has(key)) {
+      const renewal = {}
+      renewals.set(key, renewal)
       renewal.promise = refresh(session).finally(() => {
-        if (refreshing === renewal) refreshing = null
+        for (const [name, running] of renewals) if (running === renewal) renewals.delete(name)
       })
     }
-    return refreshing.promise
+    return renewals.get(key).promise
   }
   async function logout(previous) {
     if (!previous) return true

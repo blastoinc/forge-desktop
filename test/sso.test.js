@@ -213,3 +213,57 @@ test('concurrent requests share one renewal of tokens adopted from another app',
   assert.deepEqual(used, ['their-refresh'])
   assert.equal(await sso.token(), 'new')
 })
+
+test('a renewal that finishes after an account switch gives its tokens back to the first account', async () => {
+  const saved = {
+    issuer, clientId, sub: 'ada', tokenUrl: issuer + '/token', logoutUrl: issuer + '/logout',
+    expires: 0, access: 'old', refresh: 'old-refresh', idToken: ''
+  }
+  let release
+  const held = new Promise(resolve => { release = resolve })
+  const kept = []
+  const sso = ssoManager({
+    settings: () => ({ core: issuer, clientId }),
+    vault: { read: () => saved, save() {}, keep: (next, spent) => kept.push([spent, next.sub, next.access, next.refresh]) },
+    request: async (_, { refresh_token: spent }) => {
+      if (spent === 'old-refresh') await held
+      return { status: 200, data: { access_token: spent + '-access', refresh_token: spent + '-next', token_type: 'Bearer', expires_in: 300 } }
+    }
+  })
+  const first = sso.token()
+  assert.equal(sso.adopt({ ...saved, sub: 'bob', refresh: 'bob-refresh' }), true)
+  assert.equal(await sso.token(), 'bob-refresh-access')
+  release()
+  assert.equal(await first, null)
+  assert.deepEqual(kept, [['old-refresh', 'ada', 'old-refresh-access', 'old-refresh-next']])
+})
+
+test('returning to an account whose renewal is still running does not spend its token twice', async () => {
+  let release
+  const held = new Promise(resolve => { release = resolve })
+  const spent = []
+  const saved = {
+    issuer, clientId, sub: 'ada', tokenUrl: issuer + '/token', logoutUrl: issuer + '/logout',
+    expires: 0, access: 'old', refresh: 'old-refresh', idToken: ''
+  }
+  const kept = []
+  const sso = ssoManager({
+    settings: () => ({ core: issuer, clientId }),
+    vault: { read: () => saved, save() {}, keep: (...args) => kept.push(args) },
+    request: async (_, { refresh_token: value }) => {
+      spent.push(value)
+      if (value === 'old-refresh') await held
+      return { status: 200, data: { access_token: value + '-access', refresh_token: value + '-next', token_type: 'Bearer', expires_in: 300 } }
+    }
+  })
+  const first = sso.token()
+  assert.equal(sso.adopt({ ...saved, sub: 'bob', refresh: 'other-refresh' }), true)
+  assert.equal(await sso.token(), 'other-refresh-access')
+  assert.equal(sso.adopt({ ...saved }), true)
+  const second = sso.token()
+  release()
+  assert.deepEqual(await Promise.all([first, second]), ['old-refresh-access', 'old-refresh-access'])
+  assert.deepEqual(spent, ['old-refresh', 'other-refresh'])
+  assert.deepEqual(kept, [])
+  assert.equal(sso.session().refresh, 'old-refresh-next')
+})

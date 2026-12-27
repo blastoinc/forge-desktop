@@ -76,6 +76,17 @@ function withLock(file, action) {
   finally { try { fs.rmSync(lock, { force: true }) } catch {} }
 }
 
+/** Reads the key file. Another Blasto app that starts for the first time may have created it but not filled it yet. */
+function finishedKey(file) {
+  const until = Math.min(Date.now(), fs.statSync(file).mtimeMs) + 5000
+  let key = fs.readFileSync(file)
+  while (key.length < 32 && Date.now() < until) {
+    pause(20)
+    key = fs.readFileSync(file)
+  }
+  return key
+}
+
 function loadKey(file) {
   const dir = sharedDir(file)
   ensureDir(dir)
@@ -95,7 +106,7 @@ function loadKey(file) {
     return created
   } catch (error) {
     if (error.code !== 'EEXIST') throw error
-    const existing = fs.readFileSync(target)
+    const existing = finishedKey(target)
     if (existing.length !== 32) throw new Error('Invalid shared account key')
     return existing
   }
@@ -331,6 +342,10 @@ function createAccountVault(accounts, clientId) {
       // Renewing in the background must not undo an account switch made in another app.
       if (next) accounts.upsert(next, { activate: !renewed })
     },
+    /** Tokens renewed for a session that is no longer open go back to its account, which stays inactive. */
+    keep(session, spent) {
+      try { accounts.renew(spent, session) } catch {}
+    },
     secure: () => true
   }
 }
@@ -436,6 +451,20 @@ function createSharedAccounts(file = sharedAccountsPath()) {
     })
   }
 
+  /** Saves tokens renewed for an account that is no longer open. Skips one that was removed or already has other tokens. */
+  function renew(spent, session) {
+    return mutate(() => {
+      const account = cache.accounts.find(item => spent && item.tokens.refreshToken === spent)
+      if (!account) return null
+      Object.assign(account.tokens, {
+        accessToken: session.access, refreshToken: session.refresh, expiresAt: new Date(session.expires).toISOString(),
+        ...(session.idToken && { idToken: session.idToken })
+      })
+      account.clientId = session.clientId
+      return writeDisk(cache)
+    })
+  }
+
   function setActive(id) {
     return mutate(() => {
       const account = cache.accounts.find(item => item.id === id)
@@ -469,7 +498,7 @@ function createSharedAccounts(file = sharedAccountsPath()) {
 
   load()
   return {
-    file, load, peek, snapshot, active, upsert, setActive, remove, clear, changed,
+    file, load, peek, snapshot, active, upsert, renew, setActive, remove, clear, changed,
     publicAccounts: () => cache.accounts.map(publicAccount),
     publicActive: () => publicAccount(active())
   }
