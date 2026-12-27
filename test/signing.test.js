@@ -56,7 +56,7 @@ test('release signing is the default and no build script publishes', () => {
   const workflow = parse(source)
   assert.equal(workflow.on.workflow_dispatch.inputs.sign.type, 'boolean')
   assert.equal(workflow.on.workflow_dispatch.inputs.sign.default, true)
-  assert.deepEqual(workflow.on.push.tags, ['v*'])
+  assert.deepEqual(Object.keys(workflow.on), ['workflow_dispatch'])
   const { steps } = workflow.jobs.package
   assert.equal(steps.find(step => step.run === 'npm run build').if, "env.SIGN_RELEASE != 'true'")
   assert.equal(steps.find(step => step.name === 'Require signing credentials').if, "env.SIGN_RELEASE == 'true'")

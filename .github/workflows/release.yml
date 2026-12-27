@@ -6,16 +6,13 @@ on:
         description: Sign installers. Missing credentials fail the job.
         type: boolean
         default: true
-  push:
-    tags:
-      - 'v*'
 
 permissions:
   contents: read
 
 jobs:
   package:
-    if: ${{ github.event_name == 'push' || !inputs.sign || github.ref == 'refs/heads/main' }}
+    if: ${{ github.event_name == 'push' || !inputs.sign || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') }}
     strategy:
       fail-fast: false
       matrix:
