@@ -2,6 +2,10 @@
 
 Describe a CLI tool or small local desktop app, generate a Blasto project with Blasto Core, review its files and refine it before building. GitHub Actions builds Windows x64, Apple silicon and Linux x64 executables. Forge Desktop checks the downloaded bytes against the build manifest before saving them to Downloads. It never runs downloaded programs.
 
+Blasto Forge Desktop is free, with no license key, plan or limit. AI providers and hosting companies may still charge you for what your builds uses.
+
+Download it from [blasto.dev/download](https://blasto.dev/download/) or the [latest GitHub Release](https://github.com/blastoinc/forge-desktop/releases/latest). See [how versions are published](docs/DESKTOP_RELEASE.md).
+
 ## Run locally
 
 Use Node.js 22.12 or later and npm.
