@@ -15,7 +15,7 @@ const compiled = {
 }
 const packaged = {
   ...Object.fromEntries(Object.entries(compiled).map(([name, content]) => ['dist-app/' + name, content])),
-  'package.json': '{"main":"dist-app/main.js"}', 'assets/icon-256.png': 'png', LICENSE: 'All rights reserved'
+  'package.json': '{"main":"dist-app/main.js"}', 'assets/icon-256.png': 'png', LICENSE: 'MIT License'
 }
 
 function temporary(t) {
