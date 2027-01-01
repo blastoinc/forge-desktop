@@ -60,3 +60,11 @@ test('update dialogs show the product name as their title', async () => {
   await handlers['update-downloaded']()
   assert.deepEqual(titles, [productName, productName])
 })
+
+test('every installation sends the same update ID, starting with the first check', async () => {
+  let sent
+  const updater = { on() {}, async checkForUpdates() { sent = this.requestHeaders } }
+  await updates(updater, {}, key => key, () => true)()
+  // electron-updater writes these over the random ID that it makes up.
+  assert.deepEqual(sent, { 'x-user-staging-id': '00000000-0000-0000-0000-000000000000' })
+})

@@ -142,5 +142,15 @@ test('strict enforcement is committed and a missing spec fails', t => {
   assert.ok(result.findings.require_spec.some(finding => finding.startsWith('No BlastoSpec file found')))
   const workflow = fs.readFileSync('.github/workflows/blastospec-coverage.yml', 'utf8')
   assert.match(workflow, /run: python3 scripts\/blastospec_coverage\.py\s*$/)
-  assert.doesNotMatch(workflow, /continue-on-error|\|\|/)
+  // These two lines choose when the check runs. Nothing else may hide a failure.
+  const conditions = [
+    '  group: blastospec-${{ github.event.pull_request.number || github.run_id }}\n',
+    "    if: github.event_name == 'workflow_dispatch' || !github.event.pull_request.draft\n"
+  ]
+  let rest = workflow
+  for (const line of conditions) {
+    assert.ok(rest.includes(line), line)
+    rest = rest.replace(line, '')
+  }
+  assert.doesNotMatch(rest, /continue-on-error|\|\|/)
 })

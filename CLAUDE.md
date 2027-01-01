@@ -8,3 +8,4 @@ Read `spec/service.blastospec` before changing behavior. Update its v5 service c
 - Keep Blasto UI 2.0.0 light, dark and system tokens. Update English and formal Spanish (usted) together. Match placeholders and use Intl for dates. Never use U+2014 anywhere in the repository.
 - Bundle every runtime dependency into dist-app with esbuild. Resolve runtime files via src/main/paths.js. Only ship minified bundles, local HTML, runtime assets, metadata and license. Keep the bundle and ASAR allowlists exact. Require explicit consent before installing an update.
 - Run the checks in README.md, including tests, workflow validation, compiled-only verification and BlastoSpec coverage. Never send code to a signing service or publish artifacts during local validation.
+- Forge Desktop is free: add no license key, plan, limit or billing check, and call no host that Blasto runs. Downloads and updates come only from GitHub Releases, with the constant update ID in `src/main/updater.js`.
